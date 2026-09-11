@@ -104,9 +104,9 @@ internal class Runtime(
     val blockLiteralType by lazy { getStructType("Block_literal_1") }
     val blockDescriptorType by lazy { getStructType("Block_descriptor_1") }
 
-    fun sizeOf(type: LLVMTypeRef) = LLVMABISizeOfType(targetData, type).toInt()
-    fun alignOf(type: LLVMTypeRef) = LLVMABIAlignmentOfType(targetData, type)
-    fun offsetOf(type: LLVMTypeRef, index: Int) = LLVMOffsetOfElement(targetData, type, index).toInt()
+    fun sizeOf(type: LLVMTypeRef) = org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(28) { LLVMABISizeOfType(targetData, type) }.toInt()
+    fun alignOf(type: LLVMTypeRef) = org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(29) { LLVMABIAlignmentOfType(targetData, type) }
+    fun offsetOf(type: LLVMTypeRef, index: Int) = org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(30) { LLVMOffsetOfElement(targetData, type, index) }.toInt()
 
     val pointerSize: Int by lazy { sizeOf(pointerType) }
     val pointerAlignment: Int by lazy { alignOf(pointerType) }
@@ -118,5 +118,5 @@ internal class Runtime(
     // Must match kObjectAlignment in runtime
     val objectAlignment = 8
 
-    val isBigEndian: Boolean by lazy { LLVMByteOrder(targetData) == LLVMByteOrdering.LLVMBigEndian }
+    val isBigEndian: Boolean by lazy { org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(31) { LLVMByteOrder(targetData) } == LLVMByteOrdering.LLVMBigEndian }
 }

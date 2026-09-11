@@ -1868,7 +1868,7 @@ internal fun ObjCExportCodeGenerator.getEncoding(methodBridge: MethodBridge): St
         methodBridge.paramBridges.forEach {
             append(it.objCEncoding)
             append(paramOffset)
-            paramOffset += LLVMStoreSizeOfType(runtime.targetData, it.toLlvmParamType(llvm).llvmType).toInt()
+            paramOffset += org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(36) { LLVMStoreSizeOfType(runtime.targetData, it.toLlvmParamType(llvm).llvmType) }.toInt()
         }
     }
 

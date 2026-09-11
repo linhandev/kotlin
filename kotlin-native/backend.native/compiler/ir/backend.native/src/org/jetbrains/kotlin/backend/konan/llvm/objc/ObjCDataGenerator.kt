@@ -106,7 +106,7 @@ internal class ObjCDataGenerator(val codegen: CodeGenerator) {
             }
 
             val methodList = llvm.struct(
-                    llvm.constInt32(LLVMABISizeOfType(codegen.llvmTargetData, methodType).toInt()),
+                    llvm.constInt32(org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(32) { LLVMABISizeOfType(codegen.llvmTargetData, methodType) }.toInt()),
                     llvm.constInt32(instanceMethods.size),
                     ConstArray(methodType, methodStructs)
             )
@@ -189,7 +189,7 @@ internal class ObjCDataGenerator(val codegen: CodeGenerator) {
 
             LLVMSetInitializer(classGlobal.llvm, classObjectValue.llvm)
             LLVMSetSection(classGlobal.llvm, "__DATA, __objc_data")
-            LLVMSetAlignment(classGlobal.llvm, LLVMABIAlignmentOfType(runtime.targetData, classObjectType))
+            LLVMSetAlignment(classGlobal.llvm, org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(33) { LLVMABIAlignmentOfType(runtime.targetData, classObjectType) })
 
             llvm.usedGlobals.add(classGlobal.llvm)
 
@@ -225,10 +225,10 @@ internal class ObjCDataGenerator(val codegen: CodeGenerator) {
         )
 
         global.setAlignment(
-                LLVMABIAlignmentOfType(
+                org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(34) { LLVMABIAlignmentOfType(
                         llvm.runtime.targetData,
                         LLVMGetInitializer(global.llvmGlobal)!!.type
-                )
+                ) }
         )
 
         global.setSection(section)

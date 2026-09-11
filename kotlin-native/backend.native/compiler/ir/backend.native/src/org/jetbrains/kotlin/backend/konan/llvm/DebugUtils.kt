@@ -152,10 +152,10 @@ internal class DebugInfo(override val generationState: NativeGenerationState) : 
             context.irBuiltIns.longType to llvm.int64Type,
             context.irBuiltIns.floatType to llvm.floatType,
             context.irBuiltIns.doubleType to llvm.doubleType)
-    private val llvmTypeSizes = llvmTypes.map { it.key to LLVMSizeOfTypeInBits(llvmTargetData, it.value) }.toMap()
+    private val llvmTypeSizes = llvmTypes.map { it.key to org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(9) { LLVMSizeOfTypeInBits(llvmTargetData, it.value) } }.toMap()
     private val llvmTypeAlignments = llvmTypes.map { it.key to LLVMPreferredAlignmentOfType(llvmTargetData, it.value) }.toMap()
     private val otherLlvmType = LLVMPointerType(llvm.int64Type, 0)!!
-    private val otherTypeSize = LLVMSizeOfTypeInBits(llvmTargetData, otherLlvmType)
+    private val otherTypeSize = org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(10) { LLVMSizeOfTypeInBits(llvmTargetData, otherLlvmType) }
     private val otherTypeAlignment = LLVMPreferredAlignmentOfType(llvmTargetData, otherLlvmType)
 
     val compilerGeneratedFile by lazy { DICreateFile(builder, "<compiler-generated>", "")!! }
@@ -238,7 +238,7 @@ internal class DebugInfo(override val generationState: NativeGenerationState) : 
     private fun debugInfoBaseType(targetData: LLVMTargetDataRef, typeName: String, type: LLVMTypeRef, encoding: Int): DITypeOpaqueRef =
             DICreateBasicType(
                     builder, typeName,
-                    LLVMSizeOfTypeInBits(targetData, type),
+                    org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(11) { LLVMSizeOfTypeInBits(targetData, type) },
                     LLVMPreferredAlignmentOfType(targetData, type).toLong(), encoding
             )!!.reinterpret()
 

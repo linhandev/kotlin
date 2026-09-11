@@ -626,7 +626,7 @@ internal class CodegenLlvmHelpers(private val generationState: NativeGenerationS
     )
 
     private fun getSizeOfTypeInBits(type: LLVMTypeRef): Long {
-        return LLVMSizeOfTypeInBits(runtime.targetData, type)
+        return org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(8) { LLVMSizeOfTypeInBits(runtime.targetData, type) }
     }
 
     /**

@@ -268,14 +268,14 @@ internal class GlobalHierarchyAnalysis(val context: NativeBackendContext, val ir
 }
 
 internal fun IrField.requiredAlignment(llvm: CodegenLlvmHelpers): Int {
-    val llvmType = type.toLLVMType(llvm)
+    val llvmType = org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(38) { type.toLLVMType(llvm) }
     val abiAlignment = if (llvmType == llvm.vector128Type) {
         8 // over-aligned objects are not supported now, and this worked somehow, so let's keep it as it for now
     } else {
-        LLVMABIAlignmentOfType(llvm.runtime.targetData, llvmType)
+        org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(0) { LLVMABIAlignmentOfType(llvm.runtime.targetData, llvmType) }
     }
     return if (hasAnnotation(KonanFqNames.volatile)) {
-        val size = LLVMABISizeOfType(llvm.runtime.targetData, llvmType).toInt()
+        val size = org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(1) { LLVMABISizeOfType(llvm.runtime.targetData, llvmType) }.toInt()
         val alignment = maxOf(size, abiAlignment)
         require(alignment % size == 0) { "Bad alignment of field ${render()}: abiAlignment = ${abiAlignment}, size = ${size}"}
         require(alignment % abiAlignment == 0) { "Bad alignment of field ${render()}: abiAlignment = ${abiAlignment}, size = ${size}"}
@@ -467,7 +467,7 @@ internal class ClassLayoutBuilder(val irClass: IrClass, val context: NativeBacke
             declaredFields
         else
             declaredFields.sortedByDescending {
-                with(llvm) { LLVMStoreSizeOfType(runtime.targetData, it.type.toLLVMType(this)) }
+                with(llvm) { org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(2) { LLVMStoreSizeOfType(runtime.targetData, it.type.toLLVMType(this)) } }
             }
 
         return (superFields + sortedDeclaredFields).also { fields = it }

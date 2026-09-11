@@ -27,7 +27,12 @@ private fun PrimitiveBinaryType?.toLlvmType(llvm: CodegenLlvmHelpers) = when (th
 }
 
 internal fun IrType.toLLVMType(llvm: CodegenLlvmHelpers): LLVMTypeRef =
-        llvm.runtime.calculatedLLVMTypes.getOrPut(this) { computePrimitiveBinaryTypeOrNull().toLlvmType(llvm) }
+        LayoutQueryTiming.measure(37) {
+            llvm.runtime.calculatedLLVMTypes.getOrPut(this) {
+                LayoutQueryTiming.cacheMiss()
+                computePrimitiveBinaryTypeOrNull().toLlvmType(llvm)
+            }
+        }
 
 internal fun IrType.isVoidAsReturnType() = isUnit() || isNothing()
 

@@ -67,7 +67,7 @@ internal class IntrinsicGenerator(private val environment: IntrinsicGeneratorEnv
         get() = codegen.getLlvmFunctionReturnType(symbol.owner).llvmType
 
 
-    private fun LLVMTypeRef.sizeInBits() = LLVMSizeOfTypeInBits(codegen.llvmTargetData, this).toInt()
+    private fun LLVMTypeRef.sizeInBits() = org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(12) { LLVMSizeOfTypeInBits(codegen.llvmTargetData, this) }.toInt()
 
     /**
      * Some intrinsics have to be processed before evaluation of their arguments.
@@ -538,8 +538,8 @@ internal class IntrinsicGenerator(private val environment: IntrinsicGeneratorEnv
 
     private fun FunctionGenerationContext.emitExtractElement(callSite: IrCall, args: List<LLVMValueRef>): LLVMValueRef {
         val [vector, index] = args
-        val elementSize = LLVMSizeOfTypeInBits(codegen.llvmTargetData, callSite.llvmReturnType).toInt()
-        val vectorSize = LLVMSizeOfTypeInBits(codegen.llvmTargetData, vector.type).toInt()
+        val elementSize = org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(13) { LLVMSizeOfTypeInBits(codegen.llvmTargetData, callSite.llvmReturnType) }.toInt()
+        val vectorSize = org.jetbrains.kotlin.backend.konan.llvm.LayoutQueryTiming.measure(14) { LLVMSizeOfTypeInBits(codegen.llvmTargetData, vector.type) }.toInt()
 
         assert(callSite.llvmReturnType.isVectorElementType()
                 && vectorSize % elementSize == 0
