@@ -101,10 +101,11 @@ internal fun PhaseEngine<NativeBackendPhaseContext>.runBackend(backendContext: N
         backendEngine.runModuleWisePhase(createModulePhases(::FunctionsWithoutBoundCheckGenerator).first(), listOf(irModules.first()))
 
         fun List<BackendJobFragment>.runEngineForLowerings(block: PhaseEngine<NativeGenerationState>.(IrModuleFragment) -> Unit) =
-                forEach { [irModule, generationState] ->
+                forEach { fragment ->
+                    val generationState = fragment.generationState
                     try {
                         newEngine(generationState) { generationStateEngine ->
-                            generationStateEngine.block(irModule)
+                            generationStateEngine.block(fragment.irModule)
                         }
                     } catch (t: Throwable) {
                         generationState.dispose()
@@ -205,15 +206,19 @@ private fun PhaseEngine<NativeBackendPhaseContext>.runJobs(
         val tempFiles = createTempFiles(config, generationState.cacheInfo)
         val outputFiles = generationState.outputFiles
         if (context.config.produce.isHeaderCache) {
-            newEngine(generationState) { generationStateEngine ->
-                generationStateEngine.runAndMeasurePhase(SaveAdditionalCacheInfoPhase)
-                Path(outputFiles.nativeBinaryFile).createFile()
-                generationStateEngine.runAndMeasurePhase(FinalizeCachePhase, outputFiles)
+            try {
+                newEngine(generationState) { generationStateEngine ->
+                    generationStateEngine.runAndMeasurePhase(SaveAdditionalCacheInfoPhase)
+                    Path(outputFiles.nativeBinaryFile).createFile()
+                    generationStateEngine.runAndMeasurePhase(FinalizeCachePhase, outputFiles)
+                }
+            } finally {
+                releaseGenerationInputs()
             }
             return
         }
         try {
-            generationState.performanceManager?.notifyPhaseStarted(PhaseType.Backend)
+            this.performanceManager?.notifyPhaseStarted(PhaseType.Backend)
             useContext(generationState, copyState = true) { generationStateEngine ->
                 val bitcodeFile = tempFiles.createBitcodeFile(generationState.llvmModuleName)
                 val cExportFiles = if (config.produceCInterface) {
@@ -225,7 +230,7 @@ private fun PhaseEngine<NativeBackendPhaseContext>.runJobs(
                     )
                 } else null
                 // TODO: Make this work if we first compile all the fragments and only after that run the link phases.
-                generationStateEngine.compileModule(irModule, generationState.context.irBuiltIns, bitcodeFile, cExportFiles)
+                generationStateEngine.compileModule(this, bitcodeFile, cExportFiles)
                 // Split here
                 val dependenciesTrackingResult = generationStateEngine.collectAndMaybeSerializeDependencies()
                 val moduleCompilationOutput = ModuleCompilationOutput(bitcodeFile, dependenciesTrackingResult)
@@ -234,12 +239,12 @@ private fun PhaseEngine<NativeBackendPhaseContext>.runJobs(
                         outputFiles.mainFileName,
                         outputFiles,
                         tempFiles,
-                        generationState.cacheInfo,
+                        generationStateEngine.context.cacheInfo,
                 )
             }
         } finally {
             tempFiles.dispose()
-            generationState.performanceManager?.notifyPhaseFinished(PhaseType.Backend)
+            this.performanceManager?.notifyPhaseFinished(PhaseType.Backend)
         }
     }
 
@@ -263,7 +268,7 @@ private fun PhaseEngine<NativeBackendPhaseContext>.runJobs(
                     try {
                         // Currently, it's not possible to initialize the correct thread on `PerformanceManager` creation
                         // because new threads are spawned here when `fragment` with its `PerformanceManager` is already initialized.
-                        fragment.generationState.performanceManager?.initializeCurrentThread()
+                        fragment.performanceManager?.initializeCurrentThread()
                         fragment.runAfterLowerings()
                     } catch (t: Throwable) {
                         thrownFromThread.set(t)
@@ -279,7 +284,7 @@ private fun PhaseEngine<NativeBackendPhaseContext>.runJobs(
 
     if (performanceManager != null) {
         fragmentsList.forEach { fragment ->
-            performanceManager.addOtherUnitStats(fragment.generationState.performanceManager?.unitStats)
+            performanceManager.addOtherUnitStats(fragment.performanceManager?.unitStats)
         }
     }
 }
@@ -322,10 +327,22 @@ private fun isReferencedByNativeRuntime(declarations: List<IrDeclaration>): Bool
             it is IrClass && isReferencedByNativeRuntime(it.declarations)
         }
 
-private data class BackendJobFragment(
-        val irModule: IrModuleFragment,
-        val generationState: NativeGenerationState,
+private class BackendJobFragment(
+        irModule: IrModuleFragment,
+        generationState: NativeGenerationState,
 ) {
+    private var module: IrModuleFragment? = irModule
+    private var state: NativeGenerationState? = generationState
+    val performanceManager = generationState.performanceManager
+
+    val irModule: IrModuleFragment get() = checkNotNull(module)
+    val generationState: NativeGenerationState get() = checkNotNull(state)
+
+    fun releaseGenerationInputs() {
+        module = null
+        state = null
+    }
+
     constructor(
             context: NativeBackendContext,
             irModule: IrModuleFragment,
@@ -435,13 +452,16 @@ internal data class ModuleCompilationOutput(
  * 4. Optimizes it.
  * 5. Serializes it to a bitcode file.
  */
-internal fun PhaseEngine<NativeGenerationState>.compileModule(
-        module: IrModuleFragment,
-        irBuiltIns: IrBuiltIns,
+private fun PhaseEngine<NativeGenerationState>.compileModule(
+        fragment: BackendJobFragment,
         bitcodeFile: java.io.File,
         cExportFiles: CExportFiles?,
 ) {
-    runBackendCodegen(module, irBuiltIns, cExportFiles)
+    try {
+        runBackendCodegen(fragment.irModule, context.context.irBuiltIns, cExportFiles)
+    } finally {
+        fragment.releaseGenerationInputs()
+    }
     runPostCodegen()
     runInsertEntryPointAliasPhaseIfNeededTo(context.llvm.module)
     runAndMeasurePhase(WriteBitcodeFilePhase, WriteBitcodeFileInput(context.llvm.module, bitcodeFile))
