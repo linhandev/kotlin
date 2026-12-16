@@ -94,9 +94,12 @@ internal fun <T> PhaseEngine<NativeBackendPhaseContext>.linkKlibs(
     return linkKlibsOutput to additionalOutput
 }
 
-internal fun PhaseEngine<NativeBackendPhaseContext>.runBackend(backendContext: NativeBackendContext, irModules: List<IrModuleFragment>, performanceManager: PerformanceManager?) {
-    val config = context.config
-    useContext(backendContext) { backendEngine ->
+internal fun PhaseEngine<NativeBackendPhaseContext>.lowerBackendFragments(
+        backendContext: NativeBackendContext,
+        irModules: List<IrModuleFragment>,
+        performanceManager: PerformanceManager?,
+): List<BackendJobFragment> {
+    return newEngine(backendContext) { backendEngine ->
         // This phase adds declarations to the shared built-ins, independently of the input module.
         backendEngine.runModuleWisePhase(createModulePhases(::FunctionsWithoutBoundCheckGenerator).first(), listOf(irModules.first()))
 
@@ -192,11 +195,11 @@ internal fun PhaseEngine<NativeBackendPhaseContext>.runBackend(backendContext: N
             fragmentsList.finalizeLowerings()
         }
 
-        runJobs(fragmentsList, performanceManager)
+        fragmentsList
     }
 }
 
-private fun PhaseEngine<NativeBackendPhaseContext>.runJobs(
+internal fun PhaseEngine<NativeBackendPhaseContext>.compileLoweredFragments(
         fragmentsList: List<BackendJobFragment>,
         performanceManager: PerformanceManager?,
 ) {
@@ -327,7 +330,7 @@ private fun isReferencedByNativeRuntime(declarations: List<IrDeclaration>): Bool
             it is IrClass && isReferencedByNativeRuntime(it.declarations)
         }
 
-private class BackendJobFragment(
+internal class BackendJobFragment(
         irModule: IrModuleFragment,
         generationState: NativeGenerationState,
 ) {

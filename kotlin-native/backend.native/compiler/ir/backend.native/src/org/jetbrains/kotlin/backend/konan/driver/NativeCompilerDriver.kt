@@ -60,72 +60,87 @@ internal class NativeCompilerDriver(private val performanceManager: PerformanceM
      * - Binary (if -Xomit-framework-binary is not passed).
      */
     private fun produceObjCFramework(engine: PhaseEngine<NativeBackendPhaseContext>, config: NativeSecondStageCompilationConfig) {
-        val frontendOutput = performanceManager.tryMeasurePhaseTime(PhaseType.Analysis) { engine.runK1Frontend(config) }
-                ?: return
+        fun prepareFragments(): List<BackendJobFragment>? {
+            val frontendOutput = performanceManager.tryMeasurePhaseTime(PhaseType.Analysis) { engine.runK1Frontend(config) }
+                    ?: return null
 
-        val objCExportedInterface = performanceManager.tryMeasurePhaseTime(PhaseType.TranslationToIr) {
-            engine.runPhase(ProduceObjCExportInterfacePhase, frontendOutput).also {
-                engine.runPhase(CreateObjCFrameworkPhase, CreateObjCFrameworkInput(frontendOutput.moduleDescriptor, frontendOutput.klibModuleDescriptors, it))
+            val objCExportedInterface = performanceManager.tryMeasurePhaseTime(PhaseType.TranslationToIr) {
+                engine.runPhase(ProduceObjCExportInterfacePhase, frontendOutput).also {
+                    engine.runPhase(CreateObjCFrameworkPhase, CreateObjCFrameworkInput(frontendOutput.moduleDescriptor, frontendOutput.klibModuleDescriptors, it))
+                }
             }
-        }
-        if (config.omitFrameworkBinary) {
-            return
-        }
-        val [linkKlibsOutput, objCCodeSpec] = performanceManager.tryMeasurePhaseTime(PhaseType.IrLinking) {
-            engine.linkKlibs(frontendOutput) {
-                it.runPhase(CreateObjCExportCodeSpecPhase, objCExportedInterface)
+            if (config.omitFrameworkBinary) {
+                return null
             }
+            val [linkKlibsOutput, objCCodeSpec] = performanceManager.tryMeasurePhaseTime(PhaseType.IrLinking) {
+                engine.linkKlibs(frontendOutput) {
+                    it.runPhase(CreateObjCExportCodeSpecPhase, objCExportedInterface)
+                }
+            }
+
+            val backendContext = createBackendContext(config, frontendOutput.moduleDescriptor, linkKlibsOutput) {
+                it.objCExportedInterface = objCExportedInterface
+                it.objCExportCodeSpec = objCCodeSpec
+            }
+            return engine.lowerBackendFragments(backendContext, linkKlibsOutput.irModulesToCompile, performanceManager)
         }
 
-        val backendContext = createBackendContext(config, frontendOutput.moduleDescriptor, linkKlibsOutput) {
-            it.objCExportedInterface = objCExportedInterface
-            it.objCExportCodeSpec = objCCodeSpec
-        }
-        engine.runBackend(backendContext, linkKlibsOutput.irModulesToCompile, performanceManager)
+        val fragments = prepareFragments() ?: return
+        engine.compileLoweredFragments(fragments, performanceManager)
     }
 
     private fun produceCLibrary(engine: PhaseEngine<NativeBackendPhaseContext>, config: NativeSecondStageCompilationConfig) {
-        val frontendOutput = performanceManager.tryMeasurePhaseTime(PhaseType.Analysis) { engine.runK1Frontend(config) }
-                ?: return
+        fun prepareFragments(): List<BackendJobFragment>? {
+            val frontendOutput = performanceManager.tryMeasurePhaseTime(PhaseType.Analysis) { engine.runK1Frontend(config) }
+                    ?: return null
 
-        // Note: `BuildCExports` is technically not a part of IR linking. Ideally, it should be attributed to `TranslationToIr`,
-        // mirroring `ProduceObjCExportInterfacePhase` in `produceObjCFramework`,
-        // or both should be moved to a separate dedicated phase type, e.g. `Export`.
-        val [linkKlibsOutput, k1CAdapterElements] = performanceManager.tryMeasurePhaseTime(PhaseType.IrLinking) {
-            engine.linkKlibs(frontendOutput) {
-                if (config.cInterfaceGenerationMode == CInterfaceGenerationMode.V1 && !config.cExportUseIrDiscovery) {
-                    it.runPhase(BuildCExports, frontendOutput)
-                } else {
-                    null
+            // Note: `BuildCExports` is technically not a part of IR linking. Ideally, it should be attributed to `TranslationToIr`,
+            // mirroring `ProduceObjCExportInterfacePhase` in `produceObjCFramework`,
+            // or both should be moved to a separate dedicated phase type, e.g. `Export`.
+            val [linkKlibsOutput, k1CAdapterElements] = performanceManager.tryMeasurePhaseTime(PhaseType.IrLinking) {
+                engine.linkKlibs(frontendOutput) {
+                    if (config.cInterfaceGenerationMode == CInterfaceGenerationMode.V1 && !config.cExportUseIrDiscovery) {
+                        it.runPhase(BuildCExports, frontendOutput)
+                    } else {
+                        null
+                    }
                 }
             }
+
+            val cAdapterElements = if (config.cInterfaceGenerationMode == CInterfaceGenerationMode.V1) {
+                if (config.cExportUseIrDiscovery) {
+                    engine.runAndMeasurePhase(BuildCExportsFromIr, linkKlibsOutput)
+                } else {
+                    k1CAdapterElements!!
+                }
+            } else {
+                null
+            }
+            val backendContext = createBackendContext(config, frontendOutput.moduleDescriptor, linkKlibsOutput) {
+                it.cAdapterExportedElements = cAdapterElements
+            }
+            return engine.lowerBackendFragments(backendContext, linkKlibsOutput.irModulesToCompile, performanceManager)
         }
 
-        val cAdapterElements = if (config.cInterfaceGenerationMode == CInterfaceGenerationMode.V1) {
-            if (config.cExportUseIrDiscovery) {
-                engine.runAndMeasurePhase(BuildCExportsFromIr, linkKlibsOutput)
-            } else {
-                k1CAdapterElements!!
-            }
-        } else {
-            null
-        }
-        val backendContext = createBackendContext(config, frontendOutput.moduleDescriptor, linkKlibsOutput) {
-            it.cAdapterExportedElements = cAdapterElements
-        }
-        engine.runBackend(backendContext, linkKlibsOutput.irModulesToCompile, performanceManager)
+        val fragments = prepareFragments() ?: return
+        engine.compileLoweredFragments(fragments, performanceManager)
     }
 
     /**
      * Produce a single binary artifact.
      */
     private fun produceBinary(engine: PhaseEngine<NativeBackendPhaseContext>, config: NativeSecondStageCompilationConfig) {
-        val frontendOutput = performanceManager.tryMeasurePhaseTime(PhaseType.Analysis) { engine.runK1Frontend(config) }
-                ?: return
+        fun prepareFragments(): List<BackendJobFragment>? {
+            val frontendOutput = performanceManager.tryMeasurePhaseTime(PhaseType.Analysis) { engine.runK1Frontend(config) }
+                    ?: return null
 
-        val linkKlibsOutput = performanceManager.tryMeasurePhaseTime(PhaseType.IrLinking) { engine.linkKlibs(frontendOutput) }
-        val backendContext = createBackendContext(config, frontendOutput.moduleDescriptor, linkKlibsOutput)
-        engine.runBackend(backendContext, linkKlibsOutput.irModulesToCompile, performanceManager)
+            val linkKlibsOutput = performanceManager.tryMeasurePhaseTime(PhaseType.IrLinking) { engine.linkKlibs(frontendOutput) }
+            val backendContext = createBackendContext(config, frontendOutput.moduleDescriptor, linkKlibsOutput)
+            return engine.lowerBackendFragments(backendContext, linkKlibsOutput.irModulesToCompile, performanceManager)
+        }
+
+        val fragments = prepareFragments() ?: return
+        engine.compileLoweredFragments(fragments, performanceManager)
     }
 
     private fun produceBinaryFromBitcode(engine: PhaseEngine<NativeBackendPhaseContext>, config: NativeSecondStageCompilationConfig, bitcodeFilePath: String) {
@@ -158,12 +173,17 @@ internal class NativeCompilerDriver(private val performanceManager: PerformanceM
         require(config.target.family.isAppleFamily)
         require(config.produce == CompilerOutputKind.TEST_BUNDLE)
 
-        val frontendOutput = performanceManager.tryMeasurePhaseTime(PhaseType.Analysis) { engine.runK1Frontend(config) }
-                ?: return
-        performanceManager.tryMeasurePhaseTime(PhaseType.TranslationToIr) { engine.runPhase(CreateTestBundlePhase, frontendOutput) }
-        val linkKlibsOutput = performanceManager.tryMeasurePhaseTime(PhaseType.IrLinking) { engine.linkKlibs(frontendOutput) }
-        val backendContext = createBackendContext(config, frontendOutput.moduleDescriptor, linkKlibsOutput)
-        engine.runBackend(backendContext, linkKlibsOutput.irModulesToCompile, performanceManager)
+        fun prepareFragments(): List<BackendJobFragment>? {
+            val frontendOutput = performanceManager.tryMeasurePhaseTime(PhaseType.Analysis) { engine.runK1Frontend(config) }
+                    ?: return null
+            performanceManager.tryMeasurePhaseTime(PhaseType.TranslationToIr) { engine.runPhase(CreateTestBundlePhase, frontendOutput) }
+            val linkKlibsOutput = performanceManager.tryMeasurePhaseTime(PhaseType.IrLinking) { engine.linkKlibs(frontendOutput) }
+            val backendContext = createBackendContext(config, frontendOutput.moduleDescriptor, linkKlibsOutput)
+            return engine.lowerBackendFragments(backendContext, linkKlibsOutput.irModulesToCompile, performanceManager)
+        }
+
+        val fragments = prepareFragments() ?: return
+        engine.compileLoweredFragments(fragments, performanceManager)
     }
 
     private fun createBackendContext(
