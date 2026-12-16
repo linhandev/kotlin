@@ -30,6 +30,7 @@ import org.jetbrains.kotlin.ir.IrBuiltIns
 import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrDeclaration
 import org.jetbrains.kotlin.ir.declarations.IrModuleFragment
+import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
 import org.jetbrains.kotlin.ir.declarations.copyAttributes
 import org.jetbrains.kotlin.ir.declarations.impl.IrFileImpl
 import org.jetbrains.kotlin.ir.declarations.impl.IrModuleFragmentImpl
@@ -559,11 +560,23 @@ internal fun <Context, Output, P> PhaseEngine<Context>.runAndMeasurePhase(phase:
  * @return absolute path to object file.
  */
 private fun PhaseEngine<NativeGenerationState>.runCodegen(module: IrModuleFragment, irBuiltIns: IrBuiltIns) {
-    val input = preCodegenPhases(module, irBuiltIns)
+    val input = emitLlvmDeclarationsAndRtti(kotlinLto(module, irBuiltIns))
     runAndMeasurePhase(CodegenPhase, input)
 }
 
-private fun PhaseEngine<NativeGenerationState>.preCodegenPhases(module: IrModuleFragment, irBuiltIns: IrBuiltIns): CodegenInput {
+private fun PhaseEngine<NativeGenerationState>.emitLlvmDeclarationsAndRtti(
+        ltoResult: Pair<CodegenInput, Set<IrSimpleFunction>?>,
+): CodegenInput {
+    val (input, dceResult) = ltoResult
+    runAndMeasurePhase(CreateLLVMDeclarationsPhase, input.irModule)
+    runAndMeasurePhase(RTTIPhase, RTTIInput(input.irModule, dceResult))
+    return input
+}
+
+private fun PhaseEngine<NativeGenerationState>.kotlinLto(
+        module: IrModuleFragment,
+        irBuiltIns: IrBuiltIns,
+): Pair<CodegenInput, Set<IrSimpleFunction>?> {
     val optimize = context.shouldOptimize()
     // It's ok to run global optimizations on a cache as long as it doesn't have other dependencies (stdlib)
     val runGlobalOptimizations = optimize && !context.config.cachedLibraries.hasStaticCaches
@@ -599,12 +612,10 @@ private fun PhaseEngine<NativeGenerationState>.preCodegenPhases(module: IrModule
             ),
             module,
     )
-    runAndMeasurePhase(CreateLLVMDeclarationsPhase, module)
     runAndMeasurePhase(GHAPhase, module, disable = !runGlobalOptimizations || context.config.produce.isCache)
     runAndMeasurePhase(BuildClassHierarchyCacheInfoPhase, module, disable = !optimize || !context.config.produce.isCache)
-    runAndMeasurePhase(RTTIPhase, RTTIInput(module, dceResult))
     val lifetimes = runAndMeasurePhase(EscapeAnalysisPhase, EscapeAnalysisInput(module, moduleDFG), disable = !runGlobalOptimizations)
-    return CodegenInput(module, irBuiltIns, lifetimes)
+    return CodegenInput(module, irBuiltIns, lifetimes) to dceResult
 }
 
 private fun PhaseEngine<NativeGenerationState>.findDependenciesToCompile(): List<IrModuleFragment> {
