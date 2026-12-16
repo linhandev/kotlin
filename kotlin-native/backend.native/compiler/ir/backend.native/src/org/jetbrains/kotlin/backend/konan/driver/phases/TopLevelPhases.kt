@@ -208,11 +208,11 @@ internal fun PhaseEngine<NativeBackendPhaseContext>.compileLoweredFragments(
     val config = context.config
 
     fun BackendJobFragment.runAfterLowerings() {
-        val tempFiles = createTempFiles(config, generationState.cacheInfo)
+        val cacheInfo = generationState.cacheInfo
         val outputFiles = generationState.outputFiles
         if (context.config.produce.isHeaderCache) {
             try {
-                newEngine(generationState) { generationStateEngine ->
+                useContext(generationState) { generationStateEngine ->
                     generationStateEngine.runAndMeasurePhase(SaveAdditionalCacheInfoPhase)
                     Path(outputFiles.nativeBinaryFile).createFile()
                     generationStateEngine.runAndMeasurePhase(FinalizeCachePhase, outputFiles)
@@ -222,28 +222,23 @@ internal fun PhaseEngine<NativeBackendPhaseContext>.compileLoweredFragments(
             }
             return
         }
+        val tempFiles = createTempFiles(config, cacheInfo)
         try {
             this.performanceManager?.notifyPhaseStarted(PhaseType.Backend)
-            useContext(generationState, copyState = true) { generationStateEngine ->
-                val bitcodeFile = tempFiles.createBitcodeFile(generationState.llvmModuleName)
-                val cExportFiles = if (config.produceCInterface) {
-                    CExportFiles(
-                            cppAdapter = tempFiles.create("api", ".cpp").toFile(),
-                            bitcodeAdapter = tempFiles.createBitcodeFile("api"),
-                            header = outputFiles.cAdapterHeader.toFile(),
-                            def = if (config.target.family == Family.MINGW) outputFiles.cAdapterDef.toFile() else null,
-                    )
-                } else null
-                // TODO: Make this work if we first compile all the fragments and only after that run the link phases.
-                val moduleCompilationOutput = generationStateEngine.compileModule(this, bitcodeFile, cExportFiles)
+            // TODO: Make this work if we first compile all the fragments and only after that run the link phases.
+            val generated = generateBitcode(this, tempFiles)
+            try {
+                generated.engine.runPostCodegen(generated.output)
                 // Split here
-                generationStateEngine.compileAndLink(
-                        moduleCompilationOutput,
+                generated.engine.compileAndLink(
+                        generated.output,
                         outputFiles.mainFileName,
                         outputFiles,
                         tempFiles,
-                        generationStateEngine.context.cacheInfo,
+                        cacheInfo,
                 )
+            } finally {
+                generated.engine.context.dispose()
             }
         } catch (failure: Throwable) {
             try {
@@ -309,8 +304,8 @@ internal fun <C : NativeBackendPhaseContext> PhaseEngine<C>.runBitcodeBackend(
         val outputPath = context.config.outputPath
         val outputFiles = OutputFiles(outputPath, context.config.target, context.config.produce)
         bitcodeEngine.runBitcodePostProcessing()
-        runInsertEntryPointAliasPhaseIfNeededTo(context.llvm.module)
-        runAndMeasurePhase(WriteBitcodeFilePhase, WriteBitcodeFileInput(context.llvm.module, bitcodeFile))
+        runInsertEntryPointAliasPhaseIfNeededTo(context.llvmModule)
+        runAndMeasurePhase(WriteBitcodeFilePhase, WriteBitcodeFileInput(context.llvmModule, bitcodeFile))
         val moduleCompilationOutput = ModuleCompilationOutput(bitcodeFile, dependencies)
         // This is the bitcode-to-binary path of a two-stage compilation, so there is no batch:
         // at most the single library from -Xadd-cache is being cached.
@@ -445,34 +440,63 @@ internal data class ModuleCompilationOutput(
         val dependenciesTrackingResult: DependenciesTrackingResult,
 )
 
+private class GeneratedModule(
+        val engine: PhaseEngine<BitcodePostProcessingContext>,
+        val output: ModuleCompilationOutput,
+)
+
 /**
  * 1. Runs LTO.
  * 2. Translates IR to LLVM IR.
- * 3. Optimizes it.
- * 4. Serializes it to a bitcode file.
  */
-private fun PhaseEngine<NativeGenerationState>.compileModule(
+private fun PhaseEngine<NativeBackendPhaseContext>.generateBitcode(
         fragment: BackendJobFragment,
-        bitcodeFile: java.io.File,
-        cExportFiles: CExportFiles?,
-): ModuleCompilationOutput {
+        tempFiles: TempFiles,
+): GeneratedModule {
+    val state = fragment.generationState
+    val config = state.config
+    val outputFiles = state.outputFiles
     try {
-        runBackendCodegen(fragment.irModule, context.context.irBuiltIns, cExportFiles)
+        return useContext(state, copyState = true) { engine ->
+            val bitcodeFile = tempFiles.createBitcodeFile(state.llvmModuleName)
+            val cExportFiles = if (config.produceCInterface) {
+                CExportFiles(
+                        cppAdapter = tempFiles.create("api", ".cpp").toFile(),
+                        bitcodeAdapter = tempFiles.createBitcodeFile("api"),
+                        header = outputFiles.cAdapterHeader.toFile(),
+                        def = if (config.target.family == Family.MINGW) outputFiles.cAdapterDef.toFile() else null,
+                )
+            } else null
+            engine.runBackendCodegen(fragment.irModule, state.context.irBuiltIns, cExportFiles)
+            val output = ModuleCompilationOutput(bitcodeFile, state.dependenciesTracker.collectResult())
+            if (config.produce.isFullCache) {
+                engine.runAndMeasurePhase(SaveAdditionalCacheInfoPhase)
+            }
+            val bitcode = state.detachBitcode()
+            try {
+                GeneratedModule(PhaseEngine(phaseConfig, engine.phaserState, bitcode), output)
+            } catch (failure: Throwable) {
+                bitcode.dispose()
+                throw failure
+            }
+        }
     } finally {
         fragment.releaseGenerationInputs()
     }
-    val dependencies = context.dependenciesTracker.collectResult()
-    if (context.config.produce.isFullCache) {
-        runAndMeasurePhase(SaveAdditionalCacheInfoPhase)
-    }
-    newEngine(context as BitcodePostProcessingContext) { it.runBitcodePostProcessing() }
-    runInsertEntryPointAliasPhaseIfNeededTo(context.llvm.module)
-    runAndMeasurePhase(WriteBitcodeFilePhase, WriteBitcodeFileInput(context.llvm.module, bitcodeFile))
+}
+
+/**
+ * 1. Optimizes the LLVM IR.
+ * 2. Serializes it to a bitcode file.
+ */
+private fun PhaseEngine<BitcodePostProcessingContext>.runPostCodegen(output: ModuleCompilationOutput) {
+    runBitcodePostProcessing()
+    runInsertEntryPointAliasPhaseIfNeededTo(context.llvmModule)
+    runAndMeasurePhase(WriteBitcodeFilePhase, WriteBitcodeFileInput(context.llvmModule, output.bitcodeFile))
     val depsFilePath = context.config.writeSerializedDependencies
     if (!depsFilePath.isNullOrEmpty()) {
-        Path(depsFilePath).writeLines(DependenciesTrackingResult.serialize(dependencies))
+        Path(depsFilePath).writeLines(DependenciesTrackingResult.serialize(output.dependenciesTrackingResult))
     }
-    return ModuleCompilationOutput(bitcodeFile, dependencies)
 }
 
 internal fun <C : NativeBackendPhaseContext> PhaseEngine<C>.compileAndLink(

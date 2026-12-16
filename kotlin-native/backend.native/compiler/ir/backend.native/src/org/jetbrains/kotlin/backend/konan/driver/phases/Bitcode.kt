@@ -134,7 +134,7 @@ internal val RemoveRedundantSafepointsPhaseInCompiler = createSimpleNamedCompile
         postactions = getDefaultLlvmModuleActions(),
         op = { context, _ ->
             RemoveRedundantSafepointsPass().runOnModule(
-                    module = context.llvm.module,
+                    module = context.llvmModule,
                     isSafepointInliningAllowed = context.shouldInlineSafepoints()
             )
         }
@@ -170,7 +170,7 @@ internal val PrintBitcodePhase = createSimpleNamedCompilerPhase<NativeBackendPha
 internal fun <T : BitcodePostProcessingContext> PhaseEngine<T>.runBitcodePostProcessing() {
     val optimizationConfig = createLTOFinalPipelineConfig(
             context,
-            context.llvm.targetTriple,
+            context.targetTriple,
             closedWorld = context.config.isFinalBinary,
             timePasses = context.config.phaseConfig.needProfiling,
     )

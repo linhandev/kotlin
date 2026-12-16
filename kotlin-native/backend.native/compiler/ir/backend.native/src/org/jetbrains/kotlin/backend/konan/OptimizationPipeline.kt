@@ -121,7 +121,7 @@ internal fun createLTOPipelineConfigForRuntime(generationState: NativeGeneration
     val config = generationState.config
     val configurables: Configurables = config.platform.configurables
     return LlvmPipelineConfig(
-            generationState.llvm.targetTriple,
+            generationState.targetTriple,
             getCpuModel(generationState),
             getCpuFeatures(generationState),
             LlvmOptimizationLevel.AGGRESSIVE,

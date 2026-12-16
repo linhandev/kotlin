@@ -5,7 +5,9 @@
 
 package org.jetbrains.kotlin.backend.konan
 
+import kotlinx.cinterop.toKString
 import llvm.*
+import org.jetbrains.kotlin.backend.common.DisposableContext
 import org.jetbrains.kotlin.backend.common.serialization.FingerprintHash
 import org.jetbrains.kotlin.backend.common.serialization.Hash128Bits
 import org.jetbrains.kotlin.backend.konan.driver.BasicNativeBackendPhaseContext
@@ -43,16 +45,38 @@ internal class FileLowerState {
 }
 
 internal interface BitcodePostProcessingContext : NativeBackendPhaseContext, LlvmIrHolder {
-    val llvm: BasicLlvmHelpers
+    val targetTriple: String
     val llvmContext: LLVMContextRef
 }
 
-internal class BitcodePostProcessingContextImpl(
+private fun BitcodePostProcessingContext.lazyTargetTriple() = lazy {
+    LLVMGetTarget(llvmModule)!!.toKString()
+}
+
+internal class BitcodePostProcessingContextImpl private constructor(
         config: NativeSecondStageCompilationConfig,
         override val llvmModule: LLVMModuleRef,
-        override val llvmContext: LLVMContextRef
+        override val llvmContext: LLVMContextRef,
+        state: NativeGenerationState?,
 ) : BitcodePostProcessingContext, BasicNativeBackendPhaseContext(config) {
-    override val llvm: BasicLlvmHelpers = BasicLlvmHelpers(this, llvmModule)
+    constructor(
+            config: NativeSecondStageCompilationConfig,
+            llvmModule: LLVMModuleRef,
+            llvmContext: LLVMContextRef,
+    ) : this(config, llvmModule, llvmContext, null)
+
+    constructor(state: NativeGenerationState) : this(state.config, state.llvmModule, state.llvmContext, state)
+
+    override val targetTriple by if (state == null) lazyTargetTriple() else lazyOf(state.targetTriple)
+    private val fragmentPerformanceManager = state?.performanceManager
+    private val ownedResources = state?.detachLlvmResources()
+
+    override val performanceManager: PerformanceManager?
+        get() = if (ownedResources == null) super.performanceManager else fragmentPerformanceManager
+
+    override fun dispose() {
+        ownedResources?.dispose()
+    }
 }
 
 internal class NativeGenerationState(
@@ -98,7 +122,7 @@ internal class NativeGenerationState(
         LLVMContextCreate()!!
     }
     val runtime by runtimeDelegate
-    override val llvm by llvmDelegate
+    val llvm by llvmDelegate
     val debugInfo by debugInfoDelegate
     val cStubsManager = CStubsManager(config.target, this)
     lateinit var llvmDeclarations: LlvmDeclarations
@@ -112,7 +136,7 @@ internal class NativeGenerationState(
 
     fun hasDebugInfo() = debugInfoDelegate.isInitialized()
 
-    private var isDisposed = false
+    private var ownsLlvmResources = true
 
     // Both NativeGenerationState and Context could be used for logging purposes.
     // Unfortunately, only NativeGenerationState is used as a PhaseContext, so logging in Context
@@ -136,24 +160,44 @@ internal class NativeGenerationState(
     override val config: NativeSecondStageCompilationConfig
         get() = super.config
 
+    fun detachBitcode(): BitcodePostProcessingContext {
+        check(ownsLlvmResources)
+        return BitcodePostProcessingContextImpl(this)
+    }
+
+    fun detachLlvmResources(): DisposableContext {
+        check(ownsLlvmResources)
+        val resources = LlvmResources(this)
+        ownsLlvmResources = false
+        return resources
+    }
+
     override fun dispose() {
-        if (isDisposed) return
+        if (!ownsLlvmResources) return
+        detachLlvmResources().dispose()
+    }
 
-        if (hasDebugInfo()) {
-            LLVMDisposeDIBuilder(debugInfo.builder)
-        }
-        if (llvmDelegate.isInitialized()) {
-            LLVMDisposeModule(llvm.module)
-        }
-        if (runtimeDelegate.isInitialized()) {
-            LLVMDisposeTargetData(runtime.targetData)
-            LLVMDisposeModule(runtime.llvmModule)
-        }
-        LLVMContextDispose(llvmContext)
+    private class LlvmResources(state: NativeGenerationState) : DisposableContext {
+        private val context = state.llvmContext
+        private val module = if (state.llvmDelegate.isInitialized()) state.llvmModule else null
+        private val diBuilder = if (state.hasDebugInfo()) state.debugInfo.builder else null
+        private val targetData = if (state.runtimeDelegate.isInitialized()) state.runtime.targetData else null
+        private val runtimeModule = if (state.runtimeDelegate.isInitialized()) state.runtime.llvmModule else null
+        private var disposed = false
 
-        isDisposed = true
+        override fun dispose() {
+            if (disposed) return
+            diBuilder?.let { LLVMDisposeDIBuilder(it) }
+            module?.let { LLVMDisposeModule(it) }
+            targetData?.let { LLVMDisposeTargetData(it) }
+            runtimeModule?.let { LLVMDisposeModule(it) }
+            LLVMContextDispose(context)
+            disposed = true
+        }
     }
 
     override val llvmModule: LLVMModuleRef
         get() = llvm.module
+
+    override val targetTriple by lazyTargetTriple()
 }
