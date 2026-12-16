@@ -436,11 +436,10 @@ internal data class ModuleCompilationOutput(
 )
 
 /**
- * 1. Runs IR lowerings
- * 2. Runs LTO.
- * 3. Translates IR to LLVM IR.
- * 4. Optimizes it.
- * 5. Serializes it to a bitcode file.
+ * 1. Runs LTO.
+ * 2. Translates IR to LLVM IR.
+ * 3. Optimizes it.
+ * 4. Serializes it to a bitcode file.
  */
 private fun PhaseEngine<NativeGenerationState>.compileModule(
         fragment: BackendJobFragment,
