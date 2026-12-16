@@ -51,8 +51,10 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.Path
 import kotlin.io.path.createFile
+import kotlin.io.path.deleteRecursively
 import kotlin.io.path.name
 import kotlin.io.path.writeLines
 
@@ -243,6 +245,14 @@ internal fun PhaseEngine<NativeBackendPhaseContext>.compileLoweredFragments(
                         generationStateEngine.context.cacheInfo,
                 )
             }
+        } catch (failure: Throwable) {
+            try {
+                @OptIn(ExperimentalPathApi::class)
+                outputFiles.tempCacheDirectory?.deleteRecursively()
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+            }
+            throw failure
         } finally {
             tempFiles.dispose()
             this.performanceManager?.notifyPhaseFinished(PhaseType.Backend)
@@ -452,7 +462,10 @@ private fun PhaseEngine<NativeGenerationState>.compileModule(
         fragment.releaseGenerationInputs()
     }
     val dependencies = context.dependenciesTracker.collectResult()
-    runPostCodegen()
+    if (context.config.produce.isFullCache) {
+        runAndMeasurePhase(SaveAdditionalCacheInfoPhase)
+    }
+    newEngine(context as BitcodePostProcessingContext) { it.runBitcodePostProcessing() }
     runInsertEntryPointAliasPhaseIfNeededTo(context.llvm.module)
     runAndMeasurePhase(WriteBitcodeFilePhase, WriteBitcodeFileInput(context.llvm.module, bitcodeFile))
     val depsFilePath = context.config.writeSerializedDependencies
@@ -460,13 +473,6 @@ private fun PhaseEngine<NativeGenerationState>.compileModule(
         Path(depsFilePath).writeLines(DependenciesTrackingResult.serialize(dependencies))
     }
     return ModuleCompilationOutput(bitcodeFile, dependencies)
-}
-
-internal fun PhaseEngine<NativeGenerationState>.runPostCodegen() {
-    newEngine(context as BitcodePostProcessingContext) { it.runBitcodePostProcessing() }
-    if (context.config.produce.isFullCache) {
-        runAndMeasurePhase(SaveAdditionalCacheInfoPhase)
-    }
 }
 
 internal fun <C : NativeBackendPhaseContext> PhaseEngine<C>.compileAndLink(
