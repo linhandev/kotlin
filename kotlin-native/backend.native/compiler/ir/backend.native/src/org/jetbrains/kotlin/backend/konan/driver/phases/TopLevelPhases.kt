@@ -233,10 +233,8 @@ internal fun PhaseEngine<NativeBackendPhaseContext>.compileLoweredFragments(
                     )
                 } else null
                 // TODO: Make this work if we first compile all the fragments and only after that run the link phases.
-                generationStateEngine.compileModule(this, bitcodeFile, cExportFiles)
+                val moduleCompilationOutput = generationStateEngine.compileModule(this, bitcodeFile, cExportFiles)
                 // Split here
-                val dependenciesTrackingResult = generationStateEngine.collectAndMaybeSerializeDependencies()
-                val moduleCompilationOutput = ModuleCompilationOutput(bitcodeFile, dependenciesTrackingResult)
                 generationStateEngine.compileAndLink(
                         moduleCompilationOutput,
                         outputFiles.mainFileName,
@@ -309,17 +307,6 @@ internal fun <C : NativeBackendPhaseContext> PhaseEngine<C>.runBitcodeBackend(
         val cacheInfo = context.config.librariesToCache.values.atMostOne()
         compileAndLink(moduleCompilationOutput, outputFiles.mainFileName, outputFiles, tempFiles, cacheInfo)
     }
-}
-
-private fun PhaseEngine<NativeGenerationState>.collectAndMaybeSerializeDependencies(): DependenciesTrackingResult {
-    val deps = context.dependenciesTracker.collectResult()
-    val depsFilePath = context.config.writeSerializedDependencies ?: return deps
-
-    if (depsFilePath.isNotEmpty()) {
-        Path(depsFilePath).writeLines(DependenciesTrackingResult.serialize(deps))
-    }
-
-    return deps
 }
 
 private fun isReferencedByNativeRuntime(declarations: List<IrDeclaration>): Boolean =
@@ -459,15 +446,21 @@ private fun PhaseEngine<NativeGenerationState>.compileModule(
         fragment: BackendJobFragment,
         bitcodeFile: java.io.File,
         cExportFiles: CExportFiles?,
-) {
+): ModuleCompilationOutput {
     try {
         runBackendCodegen(fragment.irModule, context.context.irBuiltIns, cExportFiles)
     } finally {
         fragment.releaseGenerationInputs()
     }
+    val dependencies = context.dependenciesTracker.collectResult()
     runPostCodegen()
     runInsertEntryPointAliasPhaseIfNeededTo(context.llvm.module)
     runAndMeasurePhase(WriteBitcodeFilePhase, WriteBitcodeFileInput(context.llvm.module, bitcodeFile))
+    val depsFilePath = context.config.writeSerializedDependencies
+    if (!depsFilePath.isNullOrEmpty()) {
+        Path(depsFilePath).writeLines(DependenciesTrackingResult.serialize(dependencies))
+    }
+    return ModuleCompilationOutput(bitcodeFile, dependencies)
 }
 
 internal fun PhaseEngine<NativeGenerationState>.runPostCodegen() {
