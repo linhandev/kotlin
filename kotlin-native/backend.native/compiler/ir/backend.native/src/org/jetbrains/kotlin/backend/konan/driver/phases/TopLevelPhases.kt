@@ -94,7 +94,7 @@ internal fun <T> PhaseEngine<NativeBackendPhaseContext>.linkKlibs(
     return linkKlibsOutput to additionalOutput
 }
 
-internal fun <C : NativeBackendPhaseContext> PhaseEngine<C>.runBackend(backendContext: NativeBackendContext, irModules: List<IrModuleFragment>, performanceManager: PerformanceManager?) {
+internal fun PhaseEngine<NativeBackendPhaseContext>.runBackend(backendContext: NativeBackendContext, irModules: List<IrModuleFragment>, performanceManager: PerformanceManager?) {
     val config = context.config
     useContext(backendContext) { backendEngine ->
         // This phase adds declarations to the shared built-ins, independently of the input module.
@@ -179,48 +179,6 @@ internal fun <C : NativeBackendPhaseContext> PhaseEngine<C>.runBackend(backendCo
             runSpecifiedLowering(::IrValidationAfterLoweringsSecondStagePhase)
         }
 
-        fun BackendJobFragment.runAfterLowerings() {
-            val tempFiles = createTempFiles(config, generationState.cacheInfo)
-            val outputFiles = generationState.outputFiles
-            if (context.config.produce.isHeaderCache) {
-                newEngine(generationState) { generationStateEngine ->
-                    generationStateEngine.runAndMeasurePhase(SaveAdditionalCacheInfoPhase)
-                    Path(outputFiles.nativeBinaryFile).createFile()
-                    generationStateEngine.runAndMeasurePhase(FinalizeCachePhase, outputFiles)
-                }
-                return
-            }
-            try {
-                generationState.performanceManager?.notifyPhaseStarted(PhaseType.Backend)
-                backendEngine.useContext(generationState, copyState = true) { generationStateEngine ->
-                    val bitcodeFile = tempFiles.createBitcodeFile(generationState.llvmModuleName)
-                    val cExportFiles = if (config.produceCInterface) {
-                        CExportFiles(
-                                cppAdapter = tempFiles.create("api", ".cpp").toFile(),
-                                bitcodeAdapter = tempFiles.createBitcodeFile("api"),
-                                header = outputFiles.cAdapterHeader.toFile(),
-                                def = if (config.target.family == Family.MINGW) outputFiles.cAdapterDef.toFile() else null,
-                        )
-                    } else null
-                    // TODO: Make this work if we first compile all the fragments and only after that run the link phases.
-                    generationStateEngine.compileModule(irModule, backendContext.irBuiltIns, bitcodeFile, cExportFiles)
-                    // Split here
-                    val dependenciesTrackingResult = generationStateEngine.collectAndMaybeSerializeDependencies()
-                    val moduleCompilationOutput = ModuleCompilationOutput(bitcodeFile, dependenciesTrackingResult)
-                    generationStateEngine.compileAndLink(
-                            moduleCompilationOutput,
-                            outputFiles.mainFileName,
-                            outputFiles,
-                            tempFiles,
-                            generationState.cacheInfo,
-                    )
-                }
-            } finally {
-                tempFiles.dispose()
-                generationState.performanceManager?.notifyPhaseFinished(PhaseType.Backend)
-            }
-        }
-
         val fragmentsList = irModules.flatMap { backendEngine.splitIntoFragments(it, performanceManager).toList() }
         performanceManager.tryMeasurePhaseTime(PhaseType.IrLowering) {
             if (context.config.produce.isCache) {
@@ -233,44 +191,95 @@ internal fun <C : NativeBackendPhaseContext> PhaseEngine<C>.runBackend(backendCo
             fragmentsList.finalizeLowerings()
         }
 
-        val threadsCount = context.config.threadsCount
-        if (threadsCount == 1) {
-            fragmentsList.forEach { fragment ->
-                fragment.runAfterLowerings()
+        runJobs(fragmentsList, performanceManager)
+    }
+}
+
+private fun PhaseEngine<NativeBackendPhaseContext>.runJobs(
+        fragmentsList: List<BackendJobFragment>,
+        performanceManager: PerformanceManager?,
+) {
+    val config = context.config
+
+    fun BackendJobFragment.runAfterLowerings() {
+        val tempFiles = createTempFiles(config, generationState.cacheInfo)
+        val outputFiles = generationState.outputFiles
+        if (context.config.produce.isHeaderCache) {
+            newEngine(generationState) { generationStateEngine ->
+                generationStateEngine.runAndMeasurePhase(SaveAdditionalCacheInfoPhase)
+                Path(outputFiles.nativeBinaryFile).createFile()
+                generationStateEngine.runAndMeasurePhase(FinalizeCachePhase, outputFiles)
             }
+            return
+        }
+        try {
+            generationState.performanceManager?.notifyPhaseStarted(PhaseType.Backend)
+            useContext(generationState, copyState = true) { generationStateEngine ->
+                val bitcodeFile = tempFiles.createBitcodeFile(generationState.llvmModuleName)
+                val cExportFiles = if (config.produceCInterface) {
+                    CExportFiles(
+                            cppAdapter = tempFiles.create("api", ".cpp").toFile(),
+                            bitcodeAdapter = tempFiles.createBitcodeFile("api"),
+                            header = outputFiles.cAdapterHeader.toFile(),
+                            def = if (config.target.family == Family.MINGW) outputFiles.cAdapterDef.toFile() else null,
+                    )
+                } else null
+                // TODO: Make this work if we first compile all the fragments and only after that run the link phases.
+                generationStateEngine.compileModule(irModule, generationState.context.irBuiltIns, bitcodeFile, cExportFiles)
+                // Split here
+                val dependenciesTrackingResult = generationStateEngine.collectAndMaybeSerializeDependencies()
+                val moduleCompilationOutput = ModuleCompilationOutput(bitcodeFile, dependenciesTrackingResult)
+                generationStateEngine.compileAndLink(
+                        moduleCompilationOutput,
+                        outputFiles.mainFileName,
+                        outputFiles,
+                        tempFiles,
+                        generationState.cacheInfo,
+                )
+            }
+        } finally {
+            tempFiles.dispose()
+            generationState.performanceManager?.notifyPhaseFinished(PhaseType.Backend)
+        }
+    }
+
+    val threadsCount = context.config.threadsCount
+    if (threadsCount == 1) {
+        fragmentsList.forEach { fragment ->
+            fragment.runAfterLowerings()
+        }
+    } else {
+        if (fragmentsList.size == 1) {
+            fragmentsList.first().runAfterLowerings()
         } else {
-            if (fragmentsList.size == 1) {
-                fragmentsList.first().runAfterLowerings()
-            } else {
-                // We'd love to run entire pipeline in parallel, but it's difficult (mainly because of the lowerings,
-                // which need cross-file access all the time and it's not easy to overcome this). So, for now,
-                // we split the pipeline into two parts - everything before lowerings (including them)
-                // which is run sequentially, and everything else which is run in parallel.
-                val executor = Executors.newFixedThreadPool(threadsCount)
-                val thrownFromThread = AtomicReference<Throwable?>(null)
-                val tasks = fragmentsList.map { fragment ->
-                    Callable {
-                        try {
-                            // Currently, it's not possible to initialize the correct thread on `PerformanceManager` creation
-                            // because new threads are spawned here when `fragment` with its `PerformanceManager` is already initialized.
-                            fragment.generationState.performanceManager?.initializeCurrentThread()
-                            fragment.runAfterLowerings()
-                        } catch (t: Throwable) {
-                            thrownFromThread.set(t)
-                        }
+            // We'd love to run entire pipeline in parallel, but it's difficult (mainly because of the lowerings,
+            // which need cross-file access all the time and it's not easy to overcome this). So, for now,
+            // we split the pipeline into two parts - everything before lowerings (including them)
+            // which is run sequentially, and everything else which is run in parallel.
+            val executor = Executors.newFixedThreadPool(threadsCount)
+            val thrownFromThread = AtomicReference<Throwable?>(null)
+            val tasks = fragmentsList.map { fragment ->
+                Callable {
+                    try {
+                        // Currently, it's not possible to initialize the correct thread on `PerformanceManager` creation
+                        // because new threads are spawned here when `fragment` with its `PerformanceManager` is already initialized.
+                        fragment.generationState.performanceManager?.initializeCurrentThread()
+                        fragment.runAfterLowerings()
+                    } catch (t: Throwable) {
+                        thrownFromThread.set(t)
                     }
                 }
-                executor.invokeAll(tasks.toList())
-                executor.shutdown()
-                executor.awaitTermination(1, TimeUnit.DAYS)
-                thrownFromThread.get()?.let { throw it }
             }
+            executor.invokeAll(tasks.toList())
+            executor.shutdown()
+            executor.awaitTermination(1, TimeUnit.DAYS)
+            thrownFromThread.get()?.let { throw it }
         }
+    }
 
-        if (performanceManager != null) {
-            fragmentsList.forEach { fragment ->
-                performanceManager.addOtherUnitStats(fragment.generationState.performanceManager?.unitStats)
-            }
+    if (performanceManager != null) {
+        fragmentsList.forEach { fragment ->
+            performanceManager.addOtherUnitStats(fragment.generationState.performanceManager?.unitStats)
         }
     }
 }
