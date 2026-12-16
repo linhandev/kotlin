@@ -559,6 +559,11 @@ internal fun <Context, Output, P> PhaseEngine<Context>.runAndMeasurePhase(phase:
  * @return absolute path to object file.
  */
 private fun PhaseEngine<NativeGenerationState>.runCodegen(module: IrModuleFragment, irBuiltIns: IrBuiltIns) {
+    val input = preCodegenPhases(module, irBuiltIns)
+    runAndMeasurePhase(CodegenPhase, input)
+}
+
+private fun PhaseEngine<NativeGenerationState>.preCodegenPhases(module: IrModuleFragment, irBuiltIns: IrBuiltIns): CodegenInput {
     val optimize = context.shouldOptimize()
     // It's ok to run global optimizations on a cache as long as it doesn't have other dependencies (stdlib)
     val runGlobalOptimizations = optimize && !context.config.cachedLibraries.hasStaticCaches
@@ -599,7 +604,7 @@ private fun PhaseEngine<NativeGenerationState>.runCodegen(module: IrModuleFragme
     runAndMeasurePhase(BuildClassHierarchyCacheInfoPhase, module, disable = !optimize || !context.config.produce.isCache)
     runAndMeasurePhase(RTTIPhase, RTTIInput(module, dceResult))
     val lifetimes = runAndMeasurePhase(EscapeAnalysisPhase, EscapeAnalysisInput(module, moduleDFG), disable = !runGlobalOptimizations)
-    runAndMeasurePhase(CodegenPhase, CodegenInput(module, irBuiltIns, lifetimes))
+    return CodegenInput(module, irBuiltIns, lifetimes)
 }
 
 private fun PhaseEngine<NativeGenerationState>.findDependenciesToCompile(): List<IrModuleFragment> {
