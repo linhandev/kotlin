@@ -17,9 +17,7 @@
 package org.jetbrains.kotlin.konan.exec
 
 import org.jetbrains.kotlin.konan.KonanExternalToolFailure
-import java.io.BufferedReader
 import java.io.File
-import java.io.InputStreamReader
 import java.lang.ProcessBuilder.Redirect
 import java.nio.file.Files
 
@@ -80,13 +78,28 @@ open class Command(
             builder.redirectInput(redirectInputFile)
         }
 
-        val process = builder.start()
-
-        val reader = BufferedReader(InputStreamReader(process.errorStream))
-        stdError = reader.readLines()
-
-        val exitCode = process.waitFor()
-        return exitCode
+        val errors = Files.createTempFile("konan-command", ".stderr").toFile()
+        try {
+            val process = builder.redirectError(errors).start()
+            val code = try {
+                process.waitFor()
+            } catch (failure: InterruptedException) {
+                process.destroyForcibly()
+                while (process.isAlive) {
+                    try {
+                        process.waitFor()
+                    } catch (interrupted: InterruptedException) {
+                        failure.addSuppressed(interrupted)
+                    }
+                }
+                Thread.currentThread().interrupt()
+                throw failure
+            }
+            stdError = errors.readLines()
+            return code
+        } finally {
+            errors.delete()
+        }
     }
 
     open fun execute() {
