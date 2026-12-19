@@ -125,7 +125,20 @@ open class Command(
             // it may have limited capacity.
 
             val process = builder.start()
-            val code = process.waitFor()
+            val code = try {
+                process.waitFor()
+            } catch (failure: InterruptedException) {
+                process.destroyForcibly()
+                while (process.isAlive) {
+                    try {
+                        process.waitFor()
+                    } catch (interrupted: InterruptedException) {
+                        failure.addSuppressed(interrupted)
+                    }
+                }
+                Thread.currentThread().interrupt()
+                throw failure
+            }
             if (handleError) handleExitCode(code, outputFile.readLines())
 
             return Result(code, outputFile.readLines())
