@@ -54,7 +54,6 @@ import java.nio.file.Path
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.path.Path
 import kotlin.io.path.createFile
 import kotlin.io.path.name
@@ -265,8 +264,8 @@ internal fun <C : NativeBackendPhaseContext> PhaseEngine<C>.runBackend(backendCo
                 // we split the pipeline into two parts - everything before lowerings (including them)
                 // which is run sequentially, and everything else which is run in parallel.
                 val executor = Executors.newFixedThreadPool(threadsCount)
-                val thrownFromThread = AtomicReference<Throwable?>(null)
-                val tasks = fragmentsList.map { fragment ->
+                val failures = arrayOfNulls<Throwable>(fragmentsList.size)
+                val tasks = fragmentsList.mapIndexed { index, fragment ->
                     Callable {
                         try {
                             // Currently, it's not possible to initialize the correct thread on `PerformanceManager` creation
@@ -274,14 +273,17 @@ internal fun <C : NativeBackendPhaseContext> PhaseEngine<C>.runBackend(backendCo
                             fragment.generationState.performanceManager?.initializeCurrentThread()
                             fragment.runAfterLowerings()
                         } catch (t: Throwable) {
-                            thrownFromThread.set(t)
+                            failures[index] = t
                         }
                     }
                 }
                 executor.invokeAll(tasks.toList())
                 executor.shutdown()
                 executor.awaitTermination(1, TimeUnit.DAYS)
-                thrownFromThread.get()?.let { throw it }
+                failures.filterNotNull().reduceOrNull { first, next ->
+                    if (first !== next) first.addSuppressed(next)
+                    first
+                }?.let { throw it }
             }
         }
 
