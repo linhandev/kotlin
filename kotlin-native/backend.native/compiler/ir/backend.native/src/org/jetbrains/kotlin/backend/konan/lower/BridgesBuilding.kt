@@ -92,7 +92,7 @@ private fun IrSimpleFunction.computeJvmLikeSignature(): String {
     }
 }
 
-internal class BridgesSupport(val irBuiltIns: IrBuiltIns, val symbols: BackendNativeSymbols, val irFactory: IrFactory) {
+internal class BridgesSupport(val irBuiltIns: IrBuiltIns, private val transparentForDebugger: IrClassSymbol, val irFactory: IrFactory) {
     fun getBridge(overriddenFunction: OverriddenFunctionInfo): IrSimpleFunction {
         val irFunction = overriddenFunction.function
         val directions = overriddenFunction.bridgeDirections
@@ -100,8 +100,10 @@ internal class BridgesSupport(val irBuiltIns: IrBuiltIns, val symbols: BackendNa
             "Function ${irFunction.render()} doesn't need a bridge to call overridden function ${overriddenFunction.overriddenFunction.render()}"
         }
 
-        val functionBridges = irFunction::bridges.getOrSetIfNull { mutableMapOf() }
-        return functionBridges.getOrPut(directions) { createBridge(irFunction, directions) }
+        return synchronized(irFunction) {
+            val functionBridges = irFunction::bridges.getOrSetIfNull { mutableMapOf() }
+            functionBridges.getOrPut(directions) { createBridge(irFunction, directions) }
+        }
     }
 
     private fun BridgeDirection.type() =
@@ -139,7 +141,7 @@ internal class BridgesSupport(val irBuiltIns: IrBuiltIns, val symbols: BackendNa
             }
 
             // Enable transparent stepping for bridges.
-            annotations += buildSimpleAnnotation(irBuiltIns, startOffset, endOffset, symbols.transparentForDebugger.owner)
+            annotations += buildSimpleAnnotation(irBuiltIns, startOffset, endOffset, transparentForDebugger.owner)
         }
     }
 }

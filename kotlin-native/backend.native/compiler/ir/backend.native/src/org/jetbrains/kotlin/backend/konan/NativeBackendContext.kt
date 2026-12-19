@@ -63,7 +63,7 @@ internal class NativeBackendContext(
     override val optimizeLoopsOverUnsignedArrays = true
 
     override val innerClassesSupport: NativeInnerClassesSupport by lazy { NativeInnerClassesSupport(irFactory) }
-    override val bridgesSupport by lazy { BridgesSupport(irBuiltIns, symbols, irFactory) }
+    override val bridgesSupport by lazy { BridgesSupport(irBuiltIns, symbols.transparentForDebugger, irFactory) }
     override val enumsSupport by lazy { EnumsSupport(irBuiltIns, irFactory) }
 
     override val sharedVariablesManager by lazy {
