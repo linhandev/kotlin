@@ -27,39 +27,41 @@ import org.jetbrains.kotlin.utils.addToStdlib.getOrSetIfNull
 
 private var IrClass.objectClassInstanceFunction: IrSimpleFunction? by irAttribute(copyByDefault = false)
 
-internal fun NativeLoweringContext.getObjectClassInstanceFunction(clazz: IrClass) = clazz::objectClassInstanceFunction.getOrSetIfNull {
-    when {
-        clazz.isUnit() -> symbols.theUnitInstance.owner
-        clazz.isCompanion -> {
-            require((clazz.parent as? IrClass)?.isExternalObjCClass() != true) { "External objc Classes can't be used this way"}
-            val property = irFactory.buildProperty {
-                startOffset = clazz.startOffset
-                endOffset = clazz.endOffset
-                name = "companion".synthesizedName
-            }.apply {
-                parent = clazz.parent
-                addGetter {
+internal fun NativeLoweringContext.getObjectClassInstanceFunction(clazz: IrClass) = synchronized(clazz) {
+    clazz::objectClassInstanceFunction.getOrSetIfNull {
+        when {
+            clazz.isUnit() -> symbols.theUnitInstance.owner
+            clazz.isCompanion -> {
+                require((clazz.parent as? IrClass)?.isExternalObjCClass() != true) { "External objc Classes can't be used this way"}
+                val property = irFactory.buildProperty {
                     startOffset = clazz.startOffset
                     endOffset = clazz.endOffset
-                    returnType = clazz.defaultType
+                    name = "companion".synthesizedName
+                }.apply {
+                    parent = clazz.parent
+                    addGetter {
+                        startOffset = clazz.startOffset
+                        endOffset = clazz.endOffset
+                        returnType = clazz.defaultType
+                    }
                 }
+                property.getter!!
             }
-            property.getter!!
-        }
-        else -> {
-            val property = irFactory.buildProperty {
-                startOffset = clazz.startOffset
-                endOffset = clazz.endOffset
-                name = "instance".synthesizedName
-            }.apply {
-                parent = clazz
-                addGetter {
+            else -> {
+                val property = irFactory.buildProperty {
                     startOffset = clazz.startOffset
                     endOffset = clazz.endOffset
-                    returnType = clazz.defaultType
+                    name = "instance".synthesizedName
+                }.apply {
+                    parent = clazz
+                    addGetter {
+                        startOffset = clazz.startOffset
+                        endOffset = clazz.endOffset
+                        returnType = clazz.defaultType
+                    }
                 }
+                property.getter!!
             }
-            property.getter!!
         }
     }
 }
