@@ -38,6 +38,12 @@ import org.jetbrains.kotlin.ir.util.render
 import org.jetbrains.kotlin.utils.addToStdlib.getOrSetIfNull
 import java.util.concurrent.ConcurrentHashMap
 
+internal class DeserializerCache<K : Any, V : Any>(private val create: (K) -> V) {
+    private val entries = ConcurrentHashMap<K, V>()
+
+    operator fun get(key: K): V = entries.getOrPut(key) { create(key) }
+}
+
 private var IrClass.layoutBuilder: ClassLayoutBuilder? by irAttribute(copyByDefault = false)
 
 /**
@@ -80,17 +86,19 @@ internal class NativeBackendContext(
         ModuleDeserializerProvider(config.librariesToCache, config.cachedLibraries, irLinker)
     }
 
-    private val inlineFunctionDeserializers = ConcurrentHashMap<KonanPartialModuleDeserializer, InlineFunctionDeserializer>()
+    private val inlineFunctionDeserializers = DeserializerCache { deserializer: KonanPartialModuleDeserializer ->
+        InlineFunctionDeserializer(irBuiltIns, deserializer, config.cachedLibraries, irLinker)
+    }
 
     fun getInlineFunctionDeserializer(function: IrFunction): InlineFunctionDeserializer {
         val deserializer = moduleDeserializerProvider.getDeserializerOrNull(function)
                 ?: error("No module deserializer for ${function.render()}")
-        return inlineFunctionDeserializers.getOrPut(deserializer) {
-            InlineFunctionDeserializer(irBuiltIns, deserializer, config.cachedLibraries, irLinker)
-        }
+        return inlineFunctionDeserializers[deserializer]
     }
 
-    private val rawValGetterDeserializers = mutableMapOf<KonanPartialModuleDeserializer, RawValGetterDeserializer>()
+    private val rawValGetterDeserializers = DeserializerCache { deserializer: KonanPartialModuleDeserializer ->
+        RawValGetterDeserializer(config.cachedLibraries, deserializer)
+    }
 
     /**
      * Returns `true` if this is a `val` getter that was defined to be a raw read of the backing field.
@@ -114,20 +122,18 @@ internal class NativeBackendContext(
                 ?: return function.isTrivialGetter // Function from current module.
 
         val signature = function.symbol.signature ?: return false
-        val rawValGetterDeserializer = rawValGetterDeserializers.getOrPut(deserializer) {
-            RawValGetterDeserializer(config.cachedLibraries, deserializer)
-        }
+        val rawValGetterDeserializer = rawValGetterDeserializers[deserializer]
         return signature in rawValGetterDeserializer.rawValGetterSignatures
     }
 
-    private val classInfoDeserializers = ConcurrentHashMap<KonanPartialModuleDeserializer, ClassInfoDeserializer>()
+    private val classInfoDeserializers = DeserializerCache { deserializer: KonanPartialModuleDeserializer ->
+        ClassInfoDeserializer(config.cachedLibraries, irBuiltIns, deserializer)
+    }
 
     /** Returns `null` if [irClass] is not from a cache. */
     fun getClassInfoDeserializer(irClass: IrClass): ClassInfoDeserializer? {
         val deserializer = moduleDeserializerProvider.getDeserializerOrNull(irClass) ?: return null
-        return classInfoDeserializers.getOrPut(deserializer) {
-            ClassInfoDeserializer(config.cachedLibraries, irBuiltIns, deserializer)
-        }
+        return classInfoDeserializers[deserializer]
     }
 
     fun getLayoutBuilder(irClass: IrClass): ClassLayoutBuilder {
