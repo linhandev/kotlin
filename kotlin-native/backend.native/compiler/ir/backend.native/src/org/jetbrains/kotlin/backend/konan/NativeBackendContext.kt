@@ -58,6 +58,14 @@ internal class NativeBackendContext(
 ) : BasicNativeBackendPhaseContext(config), NativeLoweringContext {
     override val configuration get() = config.configuration
 
+    private val verbosePhase = ThreadLocal<Boolean>()
+
+    override var inVerbosePhase: Boolean
+        get() = verbosePhase.get() == true
+        set(value) {
+            if (value) verbosePhase.set(true) else verbosePhase.remove()
+        }
+
     override val irFactory: IrFactory = IrFactoryImpl
 
     override val optimizeLoopsOverUnsignedArrays = true
