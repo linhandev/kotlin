@@ -36,9 +36,9 @@ import org.jetbrains.kotlin.utils.addToStdlib.getOrSetIfNull
 private var IrClass.outerThisField: IrField? by irAttribute(copyByDefault = false)
 
 internal class NativeInnerClassesSupport(private val irFactory: IrFactory) : InnerClassesSupport {
-    override fun getOuterThisField(innerClass: IrClass): IrField {
+    override fun getOuterThisField(innerClass: IrClass): IrField = synchronized(innerClass) {
         require(innerClass.isInner) { "Expected an inner class: ${innerClass.render()}" }
-        return innerClass::outerThisField.getOrSetIfNull {
+        innerClass::outerThisField.getOrSetIfNull {
             val outerClass = innerClass.parentClassOrNull ?: error("No containing class for inner class ${innerClass.render()}")
 
             irFactory.buildField {
