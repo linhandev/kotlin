@@ -45,20 +45,22 @@ internal class EnumsSupport(
 ) {
     fun getValueGetter(enumClass: IrClass): IrSimpleFunction {
         require(enumClass.isEnumClass) { "Expected enum class but was: ${enumClass.render()}" }
-        return enumClass::enumValueGetter.getOrSetIfNull {
-            irFactory.buildFun {
-                startOffset = enumClass.startOffset
-                endOffset = enumClass.endOffset
-                origin = DECLARATION_ORIGIN_ENUM
-                name = "getEnumAt".synthesizedName
-                returnType = enumClass.defaultType
-            }.apply {
-                parent = enumClass
-
-                addValueParameter {
-                    name = Name.identifier("getterId")
+        return synchronized(enumClass) {
+            enumClass::enumValueGetter.getOrSetIfNull {
+                irFactory.buildFun {
+                    startOffset = enumClass.startOffset
+                    endOffset = enumClass.endOffset
                     origin = DECLARATION_ORIGIN_ENUM
-                    type = irBuiltIns.intType
+                    name = "getEnumAt".synthesizedName
+                    returnType = enumClass.defaultType
+                }.apply {
+                    parent = enumClass
+
+                    addValueParameter {
+                        name = Name.identifier("getterId")
+                        origin = DECLARATION_ORIGIN_ENUM
+                        type = irBuiltIns.intType
+                    }
                 }
             }
         }
