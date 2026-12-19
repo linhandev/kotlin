@@ -9,6 +9,7 @@ import kotlinx.cinterop.*
 import llvm.LLVMModuleRef
 import llvm.LLVMPrintModuleToFile
 import org.jetbrains.kotlin.backend.konan.NativeBackendDiagnostics
+import org.jetbrains.kotlin.backend.konan.NativeGenerationState
 import org.jetbrains.kotlin.config.phaser.Action
 import org.jetbrains.kotlin.config.phaser.ActionState
 import org.jetbrains.kotlin.backend.konan.driver.NativeBackendPhaseContext
@@ -18,6 +19,7 @@ import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity
 import org.jetbrains.kotlin.konan.config.saveLlvmIr
 import org.jetbrains.kotlin.konan.config.verifyBitcode
 import java.io.File
+import kotlin.io.path.createDirectories
 
 /**
  * Implementation of this interface in phase context, input or output
@@ -48,7 +50,13 @@ private fun <Data, Context : NativeBackendPhaseContext> createLlvmDumperAction()
                             "Cannot dump LLVM IR to non-existent location: ${parentDirectory.absolutePath}")
                     return
                 }
-                val output = File(parentDirectory, "$moduleName.${state.phase.name}.ll")
+                val directory = if (context is NativeGenerationState && context.config.producePerFileCache) {
+                    val entry = context.outputFiles.mainFile
+                    parentDirectory.toPath().resolve(entry.parent.fileName).resolve(entry.fileName).createDirectories().toFile()
+                } else {
+                    parentDirectory
+                }
+                val output = File(directory, "$moduleName.${state.phase.name}.ll")
                 if (LLVMPrintModuleToFile(llvmModule, output.absolutePath, null) != 0) {
                     error("Can't dump LLVM IR to ${output.absolutePath}")
                 }

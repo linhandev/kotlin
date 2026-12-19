@@ -583,6 +583,28 @@ class NativeStaticCacheSanityTest : AbstractNativeSimpleTest() {
         assertTrue(archive.isFile) { "Cache archive not found: $archive" }
     }
 
+    @Test
+    fun parallelPerFileCodegenKeepsEachLlvmDump() {
+        val sources = List(5) { index ->
+            createFile("file$index.kt") { "fun fragment$index() = $index" }
+        }
+        val klib = createFile("fragments.klib")
+        callNativeCompiler(*sources.map { it.absolutePath }.toTypedArray(), "-p", "library", "-o", klib.absolutePath)
+        val dumps = createDir("dumps")
+        val cache = createDir("cache")
+        callNativeCompiler(
+            "-g", "-p", "static_cache", "-Xmake-per-file-cache", "-Xbackend-threads=4",
+            "-Xcache-directory=$cache", "-Xcache-directory=$systemCacheDir", "-Xadd-cache=$klib",
+            "-Xsave-llvm-ir-after=Codegen", "-Xsave-llvm-ir-directory=$dumps",
+        )
+        val files = dumps.walkTopDown().filter { it.isFile && it.name.endsWith(".Codegen.ll") }.toList()
+        assertEquals(sources.size, files.size)
+        val functions = files.flatMap { file ->
+            file.readLines().filter { it.startsWith("define ") }.mapNotNull { Regex("kfun:#(fragment[0-9]+)").find(it)?.groupValues?.get(1) }
+        }
+        assertEquals(sources.indices.map { "fragment$it" }, functions.sorted())
+    }
+
     private fun assumeExecutableIsRun() {
         // The eager initialization order is checked against the output of the executable, which is not run in the compile-only mode.
         assumeFalse(testRunSettings.get<ForcedNoopTestRunner>().value) { "The test requires running the executable" }
