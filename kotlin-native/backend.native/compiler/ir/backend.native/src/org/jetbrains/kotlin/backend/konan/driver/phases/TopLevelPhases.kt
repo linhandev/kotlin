@@ -278,9 +278,24 @@ internal fun <C : NativeBackendPhaseContext> PhaseEngine<C>.runBackend(backendCo
                         }
                     }
                 }
-                executor.invokeAll(tasks.toList())
-                executor.shutdown()
-                executor.awaitTermination(1, TimeUnit.DAYS)
+                var interrupted = false
+                try {
+                    executor.invokeAll(tasks)
+                } catch (failure: InterruptedException) {
+                    interrupted = true
+                    throw failure
+                } finally {
+                    executor.shutdownNow()
+                    while (!executor.isTerminated) {
+                        try {
+                            executor.awaitTermination(1, TimeUnit.DAYS)
+                        } catch (_: InterruptedException) {
+                            interrupted = true
+                        }
+                    }
+                    if (interrupted) Thread.currentThread().interrupt()
+                    fragmentsList.forEach { it.generationState.dispose() }
+                }
                 thrownFromThread.get()?.let { throw it }
             }
         }
