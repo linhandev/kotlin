@@ -39,6 +39,30 @@ import java.io.File
 @EnforcedHostTarget
 class CacheBatchTest : AbstractNativeSimpleTest() {
     @Test
+    fun parallelPerFileCachesDistinguishStringHashCollisions() {
+        assumeTrue(HostManager.host.family == Family.OSX || HostManager.host.family == Family.LINUX)
+        assumeFalse(testRunSettings.get<ForcedNoopTestRunner>().value)
+        val aa = buildDir.resolve("Aa.kt").apply { writeText("fun fromAa() = 7") }
+        val bb = buildDir.resolve("BB.kt").apply { writeText("fun fromBB() = 5") }
+        assertEquals(aa.path.hashCode(), bb.path.hashCode())
+        val source = buildDir.resolve("main.kt").apply { writeText("fun main() = println(fromAa() + fromBB())") }
+        val library = buildDir.resolve("main.klib")
+        val executable = buildDir.resolve("main.kexe")
+        val cache = buildDir.resolve("cache").apply { mkdirs() }
+        fun build(expected: String) {
+            compileKlib(aa.path, bb.path, source.path, "-o", library.path)
+            compile(
+                "-g", "-Xenable-incremental-compilation", "-Xic-cache-dir=$cache", "-Xbackend-threads=4",
+                "-Xinclude=$library", "-o", executable.path,
+            )
+            verifyOutput(executable, expected)
+        }
+        build("12")
+        aa.writeText("fun fromAa() = 8")
+        build("13")
+    }
+
+    @Test
     fun cleanBatchSupportsIncrementalRebuilds() = doTest(backendThreads = 1)
 
     @Test

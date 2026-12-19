@@ -389,8 +389,10 @@ abstract class AbstractNativeIncrementalCompilationTest : AbstractNativeSimpleTe
         return libCacheDir.resolve(fileId)
     }
 
-    private fun cacheFileId(fqName: String, filePath: String) =
-        "${fqName.ifEmpty { "ROOT" }}.${filePath.hashCode().toString(Character.MAX_RADIX)}"
+    private fun cacheFileId(fqName: String, filePath: String): String {
+        val pathId = MessageDigest.getInstance("SHA-256").digest(filePath.toByteArray()).toHexString(0, 16)
+        return "${fqName.ifEmpty { "ROOT" }}.$pathId"
+    }
 
     private data class CacheKey(val moduleName: String, val relativePath: String)
     private data class CacheEntry(

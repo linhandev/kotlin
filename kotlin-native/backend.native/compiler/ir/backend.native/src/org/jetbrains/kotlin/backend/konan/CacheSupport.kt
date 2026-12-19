@@ -185,8 +185,10 @@ class CacheSupport(
             configuration.preLinkCaches
 
     companion object {
-        fun cacheFileId(fqName: String, filePath: String) =
-                "${if (fqName == "") "ROOT" else fqName}.${filePath.hashCode().toString(Character.MAX_RADIX)}"
+        fun cacheFileId(fqName: String, filePath: String): String {
+            val pathId = java.security.MessageDigest.getInstance("SHA-256").digest(filePath.toByteArray()).toHexString(0, 16)
+            return "${if (fqName == "") "ROOT" else fqName}.$pathId"
+        }
     }
 
     fun checkConsistency() {
