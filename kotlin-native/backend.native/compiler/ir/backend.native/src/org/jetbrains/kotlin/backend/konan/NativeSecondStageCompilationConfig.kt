@@ -379,6 +379,18 @@ class NativeSecondStageCompilationConfig(
         if (produce != CompilerOutputKind.LIBRARY && !platformManager.isEnabled(target)) {
             error("Target ${target.visibleName} is not available for output kind '${produce}' on the ${HostManager.hostName} host")
         }
+        if (thinLTOObjects) {
+            val staticOutput = produce == CompilerOutputKind.STATIC || produce == CompilerOutputKind.STATIC_CACHE ||
+                    (produce == CompilerOutputKind.FRAMEWORK && produceStaticFramework)
+            when {
+                !optimizationsEnabled || !enableReleaseBinaryCache ->
+                    configuration.reportCompilationErrorAndThrow("ThinLTO requires -opt and -Xbinary=enableReleaseBinaryCache=true")
+                !staticOutput ->
+                    configuration.reportCompilationErrorAndThrow("ThinLTO requires a static framework or static library")
+                sanitizer != null || checkStateAtExternalCalls ->
+                    configuration.reportCompilationErrorAndThrow("ThinLTO does not support sanitizers or checkStateAtExternalCalls")
+            }
+        }
     }
 
     val platform by lazy {
@@ -475,6 +487,9 @@ class NativeSecondStageCompilationConfig(
     val enableReleaseBinaryCache: Boolean
         get() = configuration.get(BinaryOptions.enableReleaseBinaryCache) ?: false
 
+    internal val thinLTOObjects: Boolean
+        get() = configuration.get(BinaryOptions.thinLTOObjects) ?: false
+
     internal val runtimeLinkageStrategy: RuntimeLinkageStrategy by lazy {
         // Intentionally optimize in debug mode only. See `RuntimeLinkageStrategy`.
         val defaultStrategy = if (debug) RuntimeLinkageStrategy.Optimize else RuntimeLinkageStrategy.Raw
@@ -557,6 +572,8 @@ class NativeSecondStageCompilationConfig(
             append("-latin1_strings${if (latin1Strings) "ENABLE" else "DISABLE"}")
         if (assertsEnabled != defaultAsserts)
             append("-asserts${if (assertsEnabled) "ENABLE" else "DISABLE"}")
+        if (thinLTOObjects)
+            append("-thinlto")
     }
 
     private val systemCacheFlavorString = buildString {

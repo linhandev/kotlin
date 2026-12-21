@@ -102,7 +102,7 @@ internal class CacheStorage(private val generationState: NativeGenerationState) 
 
     private fun saveCacheBitcodeDependencies() {
         outputFiles.bitcodeDependenciesFile!!.writeLines(
-                DependenciesSerializer.serialize(generationState.dependenciesTracker.immediateBitcodeDependencies))
+                DependenciesSerializer.serialize(generationState.dependenciesTracker.immediateBitcodeDependencies).sorted())
     }
 
     private fun saveInlineFunctionBodies() {

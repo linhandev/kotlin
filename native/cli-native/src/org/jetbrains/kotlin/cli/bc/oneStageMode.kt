@@ -36,7 +36,21 @@ internal fun prepareKlibArgumentsForOneStage(
     klibArgs.outputName = intermediateKlibPath
     klibArgs.includes = emptyArray()
     klibArgs.exportedLibraries = emptyArray()
+    klibArgs.moduleName = original.moduleName ?: intermediateKlibModuleName(original)
     return klibArgs
+}
+
+private const val INTERMEDIATE_KLIB_NAME_SUFFIX = "-source"
+
+private fun intermediateKlibModuleName(arguments: K2NativeCompilerArguments): String {
+    val name = Path(arguments.outputName ?: "program").fileName.toString().substringBeforeLast('.')
+    val libraryNames = (arguments.libraries.asList() + arguments.includes.asList())
+        .mapTo(mutableSetOf()) { Path(it).fileName.toString().removeSuffix(".klib") }
+    var candidate = name
+    while (candidate in libraryNames) {
+        candidate += INTERMEDIATE_KLIB_NAME_SUFFIX
+    }
+    return candidate
 }
 
 internal fun adjustConfigurationForSecondStage(

@@ -36,6 +36,9 @@ LLVMErrorRef LLVMKotlinRunPasses(LLVMModuleRef M, const char *Passes,
                                  const char *SaveIRAfterPasses,
                                  const char *SaveIRDirectory);
 
+LLVMErrorRef LLVMKotlinThinLTO(const char **Inputs, unsigned Count, const char *OutputDir,
+                               const char *CacheDir, unsigned Threads);
+
 LLVM_C_EXTERN_C_END
 
 #endif

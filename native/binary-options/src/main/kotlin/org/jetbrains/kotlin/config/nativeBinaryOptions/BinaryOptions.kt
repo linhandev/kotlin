@@ -152,6 +152,7 @@ object BinaryOptions : BinaryOptionRegistry() {
 
     // a replacement for Apple's libtool to workaround KT-89897
     val useLlvmLibtoolDarwin by booleanOption()
+    val thinLTOObjects by booleanOption()
 }
 
 open class BinaryOption<T : Any>(

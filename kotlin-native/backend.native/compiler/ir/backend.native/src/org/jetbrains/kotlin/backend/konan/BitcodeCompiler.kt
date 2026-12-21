@@ -51,6 +51,11 @@ internal class BitcodeCompiler(
         } else {
             platform.targetTriple
         }
+        if (config.thinLTOObjects) {
+            hostLlvmTool("clang", "-target", targetTriple.toString(), "-emit-llvm", "-c", "-flto=thin",
+                    "-O3", "-x", "ir", bitcodeFile.absolutePath, "-o", objectFile.absolutePath)
+            return
+        }
         val flags = overrideClangOptions.takeIf(List<String>::isNotEmpty)
                 ?: mutableListOf<String>().apply {
                     addNonEmpty(configurables.clangFlags)

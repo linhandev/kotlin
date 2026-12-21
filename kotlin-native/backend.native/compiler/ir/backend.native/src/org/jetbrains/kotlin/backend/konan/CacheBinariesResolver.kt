@@ -14,7 +14,7 @@ internal fun shouldPerformPreLink(config: NativeSecondStageCompilationConfig, ca
     // Pre-link is only useful when producing static library. Otherwise its just a waste of time.
     val isStaticLibrary = linkerOutputKind == LinkerOutputKind.STATIC_LIBRARY &&
             config.isFinalBinary
-    val enabled = config.cacheSupport.preLinkCaches
+    val enabled = config.cacheSupport.preLinkCaches && !config.thinLTOObjects
     val nonEmptyCaches = caches.static.isNotEmpty()
     return isStaticLibrary && enabled && nonEmptyCaches
 }

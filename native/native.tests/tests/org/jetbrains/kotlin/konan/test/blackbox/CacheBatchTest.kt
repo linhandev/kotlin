@@ -39,6 +39,86 @@ import java.io.File
 @EnforcedHostTarget
 class CacheBatchTest : AbstractNativeSimpleTest() {
     @Test
+    fun releaseCachesAreMonolithicAndTrackProjectDependencies() {
+        assumeTrue(HostManager.host.family == Family.OSX || HostManager.host.family == Family.LINUX)
+        assumeFalse(testRunSettings.get<ForcedNoopTestRunner>().value)
+
+        val cacheDir = buildDir.resolve("release-cache").apply { mkdirs() }
+        val rebuiltCaches = buildDir.resolve("rebuilt.txt")
+        val library = buildDir.resolve("library.klib")
+        val consumer = buildDir.resolve("consumer.klib")
+        val independent = buildDir.resolve("independent.klib")
+        val main = buildDir.resolve("main.klib")
+        val executable = buildDir.resolve("main.kexe")
+        val source = buildDir.resolve("library.kt")
+        val extraSource = buildDir.resolve("extra.kt").apply { writeText("fun unused() = 0") }
+
+        fun compileLibrary(value: Int, includeExtra: Boolean = true) {
+            source.writeText("""
+                class Value {
+                    ${if (value == 2) "private val padding = listOf(1, 2, 3)" else ""}
+                    val value = $value
+                }
+                inline fun inlineValue() = $value
+            """.trimIndent())
+            compileKlib(source.path, extraSource.path.takeIf { includeExtra }, "-o", library.path)
+        }
+
+        compileLibrary(1)
+        val consumerSource = buildDir.resolve("consumer.kt").apply {
+            writeText("fun consume() = inlineValue() + Value().value")
+        }
+        compileKlib(consumerSource.path, "-l", library.path, "-o", consumer.path)
+        val independentSource = buildDir.resolve("independent.kt").apply { writeText("fun independent() = 10") }
+        compileKlib(independentSource.path, "-o", independent.path)
+        val mainSource = buildDir.resolve("main.kt")
+
+        fun compileMain(addend: Int) {
+            mainSource.writeText("fun main() { println(consume() + independent() + $addend) }")
+            compileKlib(mainSource.path, "-l", library.path, "-l", consumer.path, "-l", independent.path, "-o", main.path)
+        }
+        compileMain(0)
+
+        fun link(expected: String): Set<String> {
+            compile(
+                "-opt", "-Xbinary=enableReleaseBinaryCache=true",
+                "-Xenable-incremental-compilation", "-Xic-cache-dir=${cacheDir.path}",
+                "-Xdump-built-caches-to=${rebuiltCaches.path}",
+                "-Xinclude=${main.path}", "-l", library.path, "-l", consumer.path, "-l", independent.path,
+                "-o", executable.path,
+            )
+            verifyOutput(executable, expected)
+            assertTrue(cacheDir.walkTopDown().none { it.name.endsWith("-per-file-cache") })
+            return rebuiltCaches.readLines().filter { it.startsWith(cacheDir.path) }
+                .map { File(it).name }.toSet()
+        }
+
+        fun archives(vararg names: String) = names.map { "lib$it-cache.a" }.toSet()
+
+        assertEquals(archives("library", "consumer", "independent", "main"), link("12"))
+        assertEquals(emptySet<String>(), link("12"))
+        assertEquals(4, cacheDir.walkTopDown().count { it.isFile && it.extension == "a" })
+
+        compileMain(1)
+        assertEquals(archives("main"), link("13"))
+
+        compileLibrary(2)
+        assertEquals(archives("library", "consumer", "main"), link("15"))
+        assertEquals(emptySet<String>(), link("15"))
+
+        compileLibrary(2, includeExtra = false)
+        assertEquals(archives("library", "consumer", "main"), link("15"))
+        compileLibrary(1)
+        assertEquals(archives("library", "consumer", "main"), link("13"))
+        assertEquals(emptySet<String>(), link("13"))
+
+        val independentCache = cacheDir.walkTopDown().single { it.name == "independent-cache" }
+        assertTrue(independentCache.deleteRecursively())
+        assertTrue(independentCache.resolveSibling("independent-per-file-cache").resolve("legacy").mkdirs())
+        assertEquals(archives("independent"), link("13"))
+    }
+
+    @Test
     fun cleanBatchSupportsIncrementalRebuilds() = doTest(backendThreads = 1)
 
     @Test
@@ -458,6 +538,144 @@ class CacheBatchTest : AbstractNativeSimpleTest() {
             !it.value.readBytes().contentEquals(separateFiles.getValue(it.key).readBytes())
         }
         assertTrue(differentFiles.isEmpty()) { "Batched caches differ from separately built ones: ${differentFiles.keys.sorted()}" }
+    }
+
+    @Test
+    fun thinLtoFrameworkLinksObjectiveCAndInvalidatesEditedCode() {
+        assumeTrue(HostManager.host.family == Family.OSX)
+        assumeFalse(testRunSettings.get<ForcedNoopTestRunner>().value)
+
+        val cache = buildDir.resolve("framework-cache").apply { mkdirs() }
+        val source = buildDir.resolve("Greeting.kt")
+        val framework = buildDir.resolve("Sample")
+        val main = buildDir.resolve("main.m").apply {
+            writeText("""
+                #import <Sample/Sample.h>
+                #include <stdio.h>
+                int main(void) {
+                    @autoreleasepool {
+                        SampleGreeting *greeting = [[SampleGreeting alloc] init];
+                        puts([greeting messageName:@"world"].UTF8String);
+                    }
+                    return 0;
+                }
+            """.trimIndent())
+        }
+        val executable = buildDir.resolve("consumer.kexe")
+
+        fun checkGreeting(prefix: String) {
+            source.writeText("""class Greeting { fun message(name: String) = "$prefix " + name }""")
+            compile(
+                source.path, "-opt", "-p", "framework", "-Xstatic-framework",
+                "-Xbinary=enableReleaseBinaryCache=true", "-Xbinary=thinLTOObjects=true",
+                "-Xenable-incremental-compilation", "-Xic-cache-dir=${cache.path}", "-o", framework.path,
+            )
+            val clang = ProcessBuilder(
+                "xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", main.path,
+                "-F", buildDir.path, "-framework", "Sample", "-framework", "Foundation", "-o", executable.path,
+            ).redirectErrorStream(true).start()
+            val output = clang.inputStream.bufferedReader().use { it.readText() }
+            assertEquals(0, clang.waitFor()) { output }
+            verifyOutput(executable, "$prefix world")
+        }
+
+        checkGreeting("Hello")
+        assertTrue(cache.walkTopDown().any { it.name.startsWith("llvmcache-") })
+        checkGreeting("Hello")
+        checkGreeting("Goodbye")
+    }
+
+    @Test
+    fun oneStageOutputIsReproducibleAndCacheNamesHaveNoExtension() {
+        assumeTrue(HostManager.host.family == Family.OSX)
+        assumeFalse(testRunSettings.get<ForcedNoopTestRunner>().value)
+
+        val source = buildDir.resolve("one-stage.kt").apply {
+            writeText("""fun main() { println("one-stage") }""")
+        }
+        val cacheDir = buildDir.resolve("one-stage-cache")
+        val outputBase = buildDir.resolve("one-stage")
+        val archive = buildDir.resolve("one-stage.framework").resolve("one-stage")
+
+        fun buildOnce(): ByteArray {
+            cacheDir.deleteRecursively()
+            cacheDir.mkdirs()
+            compile(
+                source.path, "-opt", "-p", "framework", "-Xstatic-framework",
+                "-Xbinary=enableReleaseBinaryCache=true",
+                "-Xenable-incremental-compilation", "-Xic-cache-dir=${cacheDir.path}",
+                "-o", outputBase.path,
+            )
+            assertTrue(archive.exists()) { "Static framework archive was not produced at ${archive.path}" }
+            return archive.readBytes()
+        }
+
+        val first = buildOnce()
+        val cacheArchives = cacheDir.walkTopDown()
+            .filter { it.isFile && it.name.endsWith("-cache.a") }
+            .map { it.name }
+            .toList()
+        assertTrue(cacheArchives.isNotEmpty()) { "No cache archives were produced in ${cacheDir.path}" }
+
+        assertTrue(cacheArchives.none { it.contains(".kexe") || it.contains(".framework") || it.contains(".a.") }) {
+            "Cache archive names leak the output extension: $cacheArchives"
+        }
+        assertTrue(cacheArchives.none { archive -> archive.removeSuffix("-cache.a").count { it == '.' } > 0 }) {
+            "Cache archive names must be plain identifiers: $cacheArchives"
+        }
+
+        val second = buildOnce()
+        assertTrue(first.contentEquals(second)) {
+            "Two clean one-stage builds of the same sources produced different static frameworks"
+        }
+    }
+
+    @Test
+    fun bitcodeDependenciesAreByteReproducible() {
+        assumeTrue(HostManager.host.family == Family.OSX || HostManager.host.family == Family.LINUX)
+        assumeFalse(testRunSettings.get<ForcedNoopTestRunner>().value)
+
+        val librarySource = buildDir.resolve("repro-library.kt").apply {
+            writeText("inline fun reproducibleInline() = 7\nfun regular() = reproducibleInline()")
+        }
+        val mainSource = buildDir.resolve("repro-main.kt").apply {
+            writeText("fun main() { println(regular()) }")
+        }
+        val library = buildDir.resolve("repro-library.klib")
+        val executable = buildDir.resolve("repro-main.kexe")
+        compileKlib(librarySource.path, "-o", library.path)
+
+        fun buildCache(cacheDir: File) {
+            cacheDir.deleteRecursively()
+            cacheDir.mkdirs()
+            compile(
+                mainSource.path, "-opt",
+                "-Xbinary=enableReleaseBinaryCache=true",
+                "-Xenable-incremental-compilation", "-Xic-cache-dir=${cacheDir.path}",
+                "-l", library.path,
+                "-o", executable.path,
+            )
+        }
+
+        fun bitcodeDependencies(cacheDir: File): Map<String, String> =
+            cacheDir.walkTopDown()
+                .filter { it.isFile && it.name == "bitcode_deps" }
+                .associate { file -> file.relativeTo(cacheDir).path to file.readText() }
+
+        val firstCacheDir = buildDir.resolve("repro-cache-1")
+        val secondCacheDir = buildDir.resolve("repro-cache-2")
+        buildCache(firstCacheDir)
+        val first = bitcodeDependencies(firstCacheDir)
+        buildCache(secondCacheDir)
+        val second = bitcodeDependencies(secondCacheDir)
+
+        assertTrue(first.isNotEmpty()) { "No bitcode_deps files were produced in ${firstCacheDir.path}" }
+        assertEquals(first.keys, second.keys) { "Different set of bitcode_deps files between two clean cache builds" }
+        for (entry in first) {
+            assertEquals(entry.value, second.getValue(entry.key)) {
+                "bitcode_deps is not byte-reproducible: ${entry.key}"
+            }
+        }
     }
 
     private fun compileKlib(vararg args: String?) = compile(

@@ -265,6 +265,7 @@ internal fun CompilerConfiguration.setupCommonOptionsForCaches(config: NativeSec
     put(OPTIMIZATION, config.optimizationsEnabled)
     put(ENABLE_ASSERTIONS, config.assertsEnabled)
     put(BinaryOptions.enableReleaseBinaryCache, config.enableReleaseBinaryCache)
+    put(BinaryOptions.thinLTOObjects, config.thinLTOObjects)
     config.configuration.phaseConfig?.let { phaseConfig = it }
     setupPartialLinkageConfig(config.configuration.partialLinkageConfig)
     putIfNotNull(EXTERNAL_DEPENDENCIES, config.externalDependenciesFile?.absolutePathString())

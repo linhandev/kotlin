@@ -1,7 +1,14 @@
 package org.jetbrains.kotlin.backend.konan
 
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.toCStringArray
+import kotlinx.cinterop.toKString
+import llvm.LLVMDisposeErrorMessage
+import llvm.LLVMGetErrorMessage
+import llvm.LLVMKotlinThinLTO
 import org.jetbrains.kotlin.backend.konan.driver.NativeBackendPhaseContext
 import org.jetbrains.kotlin.backend.konan.serialization.PartialCacheInfo
+import org.jetbrains.kotlin.backend.konan.util.reportCompilationErrorAndThrow
 import org.jetbrains.kotlin.backend.konan.util.toObsoleteKind
 import org.jetbrains.kotlin.config.CommonConfigurationKeys
 import org.jetbrains.kotlin.config.nativeBinaryOptions.AndroidProgramType
@@ -21,7 +28,9 @@ import org.jetbrains.kotlin.library.uniqueName
 import kotlin.io.path.Path
 import kotlin.io.path.absolutePathString
 import kotlin.io.path.createDirectories
+import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteIfExists
+import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.pathString
 
@@ -145,6 +154,26 @@ internal class Linker(
         file.deleteIfExists()
     }
 
+    private fun compileThinLTO(inputs: List<String>): List<ObjectFile> {
+        val objects = createTempDirectory(tempFiles.create("thinlto").createDirectories(), "objects")
+        val cache = (config.incrementalCacheDirectory ?: config.autoCacheDirectory).resolve("lto-cache")
+        val error = memScoped {
+            LLVMKotlinThinLTO(
+                    inputs.toCStringArray(this), inputs.size, objects.pathString,
+                    cache.createDirectories().pathString, config.threadsCount,
+            )
+        }
+        if (error != null) {
+            val message = LLVMGetErrorMessage(error)!!
+            try {
+                config.configuration.reportCompilationErrorAndThrow("ThinLTO failed: ${message.toKString()}")
+            } finally {
+                LLVMDisposeErrorMessage(message)
+            }
+        }
+        return objects.listDirectoryEntries("*.o").map { it.pathString }.sorted()
+    }
+
     private fun runLinker(
             outputFile: String,
             objectFiles: List<ObjectFile>,
@@ -162,12 +191,16 @@ internal class Linker(
                 .asLinkerArgs(linker.useCompilerDriverAsLinker)
         val linkerArgs = driverLinkerFlags + libraryProvidedLinkerFlags + produceKindFlags + extraLinkerFlags
 
+        val staticLibraries = linker.linkStaticLibraries(includedBinaries) + caches.static
+        val thinLTO = config.thinLTOObjects && config.isFinalBinary
+        val objects = if (thinLTO) compileThinLTO(objectFiles + staticLibraries) else objectFiles
+
         return with(linker) {
             LinkerArguments(
                     tempFiles = tempFiles,
-                    objectFiles = objectFiles,
+                    objectFiles = objects,
                     executable = executablePath,
-                    staticLibraries = linker.linkStaticLibraries(includedBinaries) + caches.static,
+                    staticLibraries = if (thinLTO) emptyList() else staticLibraries,
                     dynamicLibraries = caches.dynamic,
                     linkerArgs = linkerArgs,
                     optimize = optimize,

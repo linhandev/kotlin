@@ -186,7 +186,7 @@ internal fun createLTOFinalPipelineConfig(
     // similar to DCE enabled by internalize but later:
     //
     // Important for binary size, workarounds references to undefined symbols from interop libraries.
-    val makeDeclarationsHidden = config.produce == CompilerOutputKind.STATIC_CACHE
+    val makeDeclarationsHidden = config.produce == CompilerOutputKind.STATIC_CACHE || config.thinLTOObjects
     val objcPasses = configurables is AppleConfigurables
 
     // Null value means that LLVM should use default inliner params

@@ -126,13 +126,9 @@ class CacheBuilder(
     private val KotlinLibrary.isSubjectOfIC: Boolean
         get() = isExplicitlySpecifiedByUserInCLIArgument && !isExternal && !isNativeStdlib
 
-    // Among the IC'ed libraries only the cinterop ones are cached monolithically (see buildLibraryCache).
     private val KotlinLibrary.isCachedPerFile: Boolean
-        get() = isSubjectOfIC && !isCInteropLibrary()
+        get() = isSubjectOfIC && !config.optimizationsEnabled && !isCInteropLibrary()
 
-    // Only monolithically cached non-distribution dependencies (auto-cached external libraries and IC'ed cinterop libraries)
-    // contribute to the fingerprint: changes in the per-file cached dependencies are tracked by the dirty-file analysis,
-    // and the distribution libraries only change together with the compiler fingerprint (they live in compiler's dist directory).
     private fun computeDependenciesFingerprint(library: KotlinLibrary): FingerprintHash {
         val monolithicallyCachedDependencies = config.klibDag.getAllDependencies(library).filter {
             !it.isCachedPerFile && !it.isImplicitlyLoadedFromKotlinNativeDistribution && !it.isNativeStdlib
@@ -144,8 +140,11 @@ class CacheBuilder(
 
     // Returns a human-readable reason if the cache of an IC'ed library cannot be reused, or null if it is up to date.
     private fun staleCacheReason(library: KotlinLibrary, cache: CachedLibraries.Cache): String? {
+        if (library.isCachedPerFile != (cache is CachedLibraries.Cache.PerFile))
+            return "was produced with a different cache layout"
+
         val metadata = when (cache) {
-            is CachedLibraries.Cache.Monolithic -> cache.getMetadataOrNull() // A cinterop library.
+            is CachedLibraries.Cache.Monolithic -> cache.getMetadataOrNull()
             is CachedLibraries.Cache.PerFile -> {
                 // All files of a per-file cache are produced against the same compiler and dependencies,
                 // so any file's metadata identifies the fingerprints of the whole cache.
@@ -223,9 +222,6 @@ class CacheBuilder(
         // This happens when a dependency is changed to an already-cached version, e.g. rolled back to the version it had before
         // an update (KT-87194). Each cache records the fingerprint of such dependencies, so force a full rebuild whenever
         // it doesn't match the current dependencies.
-        // The dirty-file check doesn't cover the monolithically cached cinterop libraries either: their caches are looked up
-        // by the library name, so a changed library would silently reuse the stale cache (KT-87273). Each cache records
-        // the fingerprint of its library, so force a rebuild whenever it doesn't match the current library.
         // The dirty-file check doesn't notice the library-wide switch of the companion initialization order either: it is
         // only recorded in the klib manifest (with `-Xcompanion-blocks`), yet affects the code generated for every file
         // of the library (KT-89390). Each cache records the order it was produced with, so force a full rebuild on a mismatch.
@@ -238,17 +234,15 @@ class CacheBuilder(
             }
         }
 
-        // Unlike per-file caches, which are rebuilt in place file by file, a stale monolithic cache is deleted
-        // and then rebuilt from scratch.
-        val [staleMonolithicCaches, stalePerFileCaches] = staleCaches.partition { it.second is CachedLibraries.Cache.Monolithic }
-        staleMonolithicCaches.forEach { [library, cache] ->
+        val [staleWholeCaches, stalePerFileCaches] = staleCaches.partition {
+            !it.first.isCachedPerFile || it.second is CachedLibraries.Cache.Monolithic
+        }
+        staleWholeCaches.forEach { [library, cache] ->
             Path(cache.rootDirectory).deleteRecursively()
             caches.remove(library)
             cacheRootDirectories.remove(library)
         }
 
-        // Build all the monolithic (cinterop) caches right away: the dependent cache builds spawned below,
-        // including the batched one, read them at their fixed name-keyed locations.
         for (library in icedLibraries) {
             if (library.isCachedPerFile || caches[library] != null) continue
             val builtCachePaths = buildLibraryCache(library, false, emptyList())
@@ -256,6 +250,11 @@ class CacheBuilder(
                 rebuiltLibraries += library
                 lastRebuiltArchives.addAll(builtCachePaths)
             }
+        }
+
+        if (config.optimizationsEnabled) {
+            dumpLastRebuiltArchivesToDisk(lastRebuiltArchives)
+            return
         }
 
         // Every library dependable on one of the changed external libraries needs its cache to be fully rebuilt.
@@ -623,9 +622,8 @@ class CacheBuilder(
         // Produce monolithic caches for external libraries for now, except debug stdlib:
         // its cache is per-file by default (see [NativeSecondStageCompilationConfig.perFileCacheForStdlib]),
         // so when it has to be rebuilt here it must match the per-file layout the distribution ships.
-        val makePerFileCache = !library.isCInteropLibrary() &&
-                (!isExternal || (library.isNativeStdlib && config.perFileCacheForStdlib)) &&
-                !(library.isNativeStdlib && config.optimizationsEnabled)
+        val makePerFileCache = !config.optimizationsEnabled && !library.isCInteropLibrary() &&
+                (!isExternal || (library.isNativeStdlib && config.perFileCacheForStdlib))
 
         val libraryCacheDirectory = when {
             library.isImplicitlyLoadedFromKotlinNativeDistribution || library.isNativeStdlib -> config.systemCacheDirectory

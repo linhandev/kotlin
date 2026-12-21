@@ -331,6 +331,7 @@ internal class DependenciesTrackerImpl(
                                     CacheSupport.cacheFileId(file.fqName, file.filePath), weak
                             )
                         }
+                        ?.sortedWith(compareBy({ it.name }, { it.weak }))
                         ?.takeIf { it.isNotEmpty() }
                         ?.let { bitcodeFileDependencies.add(DependenciesTracker.ResolvedDependency.certainFiles(library, it)) }
             }
