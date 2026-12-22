@@ -244,7 +244,7 @@ bitcode {
                 TargetArchitecture.X86, TargetArchitecture.ARM32 -> 32
             }
             val useMachO = target.family.isAppleFamily
-            val useElf = target.family in listOf(Family.LINUX, Family.ANDROID)
+            val useElf = target.family in listOf(Family.LINUX, Family.OHOS, Family.ANDROID)
 
             sourceSets {
                 main {
@@ -741,7 +741,8 @@ val stdlibBuildTask by tasks.registering(KonanCompileTask::class) {
     group = BasePlugin.BUILD_GROUP
     description = "Build the Kotlin/Native standard library"
 
-    this.compilerDistributionRoot.set(nativeBootstrapDistribution.map { it.root })
+    this.compilerDistributionRoot.set(nativeDistribution.map { it.root })
+    dependsOn(":kotlin-native:distCompiler")
 
     this.outputDirectory.set(
             layout.buildDirectory.dir("stdlib/${HostManager.hostName}/stdlib")
