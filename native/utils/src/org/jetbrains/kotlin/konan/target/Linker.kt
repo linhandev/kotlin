@@ -538,11 +538,59 @@ class MingwLinker(targetProperties: MingwConfigurables)
     }
 }
 
+internal fun hostToolchainTool(toolchain: String, name: String, mingw: Boolean = HostManager.hostIsMingw): String {
+    val fileName = if (mingw) "$name.exe" else name
+    return java.io.File(java.io.File(toolchain, "bin"), fileName).path
+}
+
+class OhosLinker(targetProperties: OhosConfigurables)
+    : LinkerFlags(targetProperties), OhosConfigurables by targetProperties {
+
+    private val clang = hostToolchainTool(absoluteTargetToolchain, "clang")
+    private val llvmAr = hostToolchainTool(absoluteLlvmHome, "llvm-ar")
+    private val toolchainBin = java.io.File(absoluteTargetToolchain, "bin").path
+
+    override val useCompilerDriverAsLinker: Boolean get() = true
+
+    override fun filterStaticLibraries(binaries: List<String>) = binaries.filter { it.isUnixStaticLib }
+
+    override fun LinkerArguments.finalLinkCommands(): List<Command> {
+        require(sanitizer == null) {
+            "Sanitizers are unsupported"
+        }
+        if (kind == LinkerOutputKind.STATIC_LIBRARY)
+            return llvmArStaticLibraryCommands(llvmAr, executable, objectFiles, staticLibraries, tempFiles)
+        val dynamic = kind == LinkerOutputKind.DYNAMIC_LIBRARY
+        return listOf(Command(clang).apply {
+            +listOf("-target", targetTriple.toString())
+            +"--sysroot=$absoluteTargetSysRoot"
+            +"-resource-dir=$absoluteTargetSysRoot"
+            +"-B$toolchainBin"
+            +"-fuse-ld=lld"
+            +listOf("-o", executable)
+            when (kind) {
+                LinkerOutputKind.EXECUTABLE -> +listOf("-fPIE", "-pie")
+                LinkerOutputKind.DYNAMIC_LIBRARY -> {}
+                LinkerOutputKind.STATIC_LIBRARY -> {}
+            }
+            +objectFiles
+            if (optimize) +linkerOptimizationFlags
+            if (!debug) +linkerNoDebugFlags
+            if (dynamic) +linkerDynamicFlags
+            +linkerKonanFlags
+            +staticLibraries
+            +dynamicLibraries
+            +linkerArgs
+        })
+    }
+}
+
 fun linker(configurables: Configurables): LinkerFlags =
         when (configurables) {
             is GccConfigurables -> GccBasedLinker(configurables)
             is AppleConfigurables -> MacOSBasedLinker(configurables)
             is AndroidConfigurables-> AndroidLinker(configurables)
             is MingwConfigurables -> MingwLinker(configurables)
+            is OhosConfigurables -> OhosLinker(configurables)
             else -> error("Unexpected target: ${configurables.target}")
         }

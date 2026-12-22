@@ -57,6 +57,20 @@ kotlin {
     sourceSets {
         main {
             kotlin.srcDir("src/main/kotlin")
+            kotlin.source(objects.sourceDirectorySet("ohosTargetSources", "OHOS target bootstrap").apply {
+                srcDir("../../native/utils/src")
+                include(listOf(
+                    "Family",
+                    "KonanTarget",
+                    "KonanTargetExtenstions",
+                    "HostManager",
+                    "TargetManager",
+                    "Configurables",
+                    "ConfigurablesImpl",
+                    "ClangArgs",
+                    "Linker",
+                ).map { "org/jetbrains/kotlin/konan/target/$it.kt" })
+            })
         }
     }
     @OptIn(ExperimentalKotlinGradlePluginApi::class, ExperimentalBuildToolsApi::class)

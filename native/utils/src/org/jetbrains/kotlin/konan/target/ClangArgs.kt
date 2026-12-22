@@ -176,6 +176,10 @@ sealed class ClangArgs(
         is AppleConfigurables -> arrayOf(
                 "-stdlib=libc++"
         )
+        is OhosConfigurables -> arrayOf(
+                "-nostdinc++",
+                "-isystem", "$absoluteTargetSysRoot/usr/include/c++/v1"
+        )
         else -> emptyArray()
     }
 
