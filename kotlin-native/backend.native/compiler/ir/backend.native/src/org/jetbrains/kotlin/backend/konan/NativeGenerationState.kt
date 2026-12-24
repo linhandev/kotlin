@@ -80,6 +80,14 @@ internal class NativeGenerationState(
     // KT-89121: `@BindClassToObjCName` adapters of the library being cached, for the final binary to use them.
     val objCAdapters = mutableListOf<SerializedObjCAdapter>()
 
+    /**
+     * A clone of the optimized runtime module this (stdlib static cache) compilation linked, taken before
+     * it was consumed by linking into the main module. After the LTO it is transformed against the final
+     * module's exports and stored next to the cache's binary, for the cache's consumers to inline from.
+     * See CompilerOutput.linkAllDependencies and CacheStorage.saveRuntimeInlineModule.
+     */
+    var runtimeModuleForInlineExport: LLVMModuleRef? = null
+
     var coroutinesLivenessAnalysisPhasePerformed = false
 
     lateinit var fileLowerState: FileLowerState

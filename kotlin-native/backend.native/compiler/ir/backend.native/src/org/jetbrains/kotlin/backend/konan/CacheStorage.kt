@@ -5,7 +5,10 @@
 
 package org.jetbrains.kotlin.backend.konan
 
+import llvm.LLVMWriteBitcodeToFile
 import org.jetbrains.kotlin.backend.common.serialization.FingerprintHash
+import org.jetbrains.kotlin.backend.konan.llvm.runtime.collectExportedSymbols
+import org.jetbrains.kotlin.backend.konan.llvm.runtime.prepareRuntimeInlineModule
 import org.jetbrains.kotlin.backend.konan.serialization.CacheDeserializationStrategy
 import org.jetbrains.kotlin.backend.konan.serialization.CacheMetadata
 import org.jetbrains.kotlin.backend.konan.serialization.CacheMetadataSerializer
@@ -26,6 +29,7 @@ import org.jetbrains.kotlin.library.isNativeStdlib
 import org.jetbrains.kotlin.library.newCompanionInitializationEnabled
 import java.io.File
 import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.absolutePathString
 import kotlin.io.path.bufferedWriter
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
@@ -92,6 +96,8 @@ internal class CacheStorage(private val generationState: NativeGenerationState) 
         saveTrivialGetters()
         saveObjCAdapters()
         savePartialLinkageIssues()
+        saveDataFlowGraph()
+        saveRuntimeInlineModule()
     }
 
     private fun saveMetadata() {
@@ -181,5 +187,27 @@ internal class CacheStorage(private val generationState: NativeGenerationState) 
         if (issues.isEmpty()) return
 
         outputFiles.partialLinkageIssuesFile!!.writeBytes(PartialLinkageIssuesSerializer.serialize(issues))
+    }
+
+    private fun saveDataFlowGraph() {
+        generationState.serializedDFG?.let { outputFiles.dataFlowGraphFile!!.writeBytes(it) }
+    }
+
+    /**
+     * Stores the runtime's bodies next to the cache's binary, for the cache's consumers to inline from:
+     * a clone of the very runtime module this cache linked (see CompilerOutput.linkAllDependencies),
+     * transformed so that linking it provides bodies for the LLVM inliner and never a second copy of the
+     * runtime's state (see [prepareRuntimeInlineModule]). The transform resolves what it does not keep
+     * against the symbols the cache's binary defines, so it must run after the LTO (see runPostCodegen):
+     * the cache's LTO inlines runtime functions away, and their symbols vanish from the binary.
+     */
+    private fun saveRuntimeInlineModule() {
+        val module = generationState.runtimeModuleForInlineExport ?: return
+        val exports = collectExportedSymbols(generationState.llvm.module).toHashSet()
+        prepareRuntimeInlineModule(module, exports)
+        val file = outputFiles.runtimeInlineModuleFile!!
+        if (LLVMWriteBitcodeToFile(module, file.absolutePathString()) != 0) {
+            error("Cannot write the runtime inline module to $file")
+        }
     }
 }

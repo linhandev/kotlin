@@ -66,6 +66,18 @@ class CachedLibraries(
         val serializedTrivialGetters by lazy { computeSerializedTrivialGetters() }
         val serializedObjCAdapters by lazy { computeSerializedObjCAdapters() }
 
+        /**
+         * The runtime-for-inlining bitcode module stored by this cache, if any (an absolute path). Only an
+         * optimized static cache of stdlib - the one that linked the runtime - stores it, for its consumers
+         * to inline the runtime's bodies from. See CacheStorage.saveRuntimeInlineModule.
+         */
+        val runtimeInlineModule: String? by lazy { findRuntimeInlineModule() }
+
+        protected abstract fun findRuntimeInlineModule(): String?
+
+        protected fun findRuntimeInlineModule(binaryDirectory: Path): String? =
+                binaryDirectory.resolve(RUNTIME_INLINE_MODULE_FILE_NAME).takeIf { it.exists() }?.absolutePathString()
+
         protected abstract fun computeBitcodeDependencies(): List<DependenciesTracker.UnresolvedDependency>
         protected abstract fun computeBinariesPaths(): List<String>
         protected abstract fun computeSerializedInlineFunctionBodies(): List<SerializedInlineFunctionReference>
@@ -147,6 +159,17 @@ class CachedLibraries(
                 val file = directory.resolve(PER_FILE_CACHE_IR_LEVEL_DIR_NAME).resolve(OBJC_ADAPTERS_FILE_NAME)
                 ObjCAdapterSerializer.deserializeTo(file.readBytes(), it)
             }
+
+            override fun readDataFlowGraph(): ByteArray? {
+                val directory = Path(path).absolute().parent.parent
+                // The file is absent when the cache build didn't serialize the DFG: a cinterop
+                // library's cache (by design, see TopLevelPhases.runCodegen), a non-optimized
+                // cache build, or a cache built by an older compiler.
+                return directory.resolve(PER_FILE_CACHE_IR_LEVEL_DIR_NAME).resolve(DATA_FLOW_IR_FILE_NAME)
+                        .takeIf { it.exists() }?.readBytes()
+            }
+
+            override fun findRuntimeInlineModule(): String? = findRuntimeInlineModule(Path(path).absolute().parent)
         }
 
         class PerFile(target: KonanTarget, kind: Kind, path: String, fileDirs: List<Path>, val complete: Boolean)
@@ -214,6 +237,12 @@ class CachedLibraries(
                     ObjCAdapterSerializer.deserializeTo(file.readBytes(), it)
                 }
             }
+
+            override fun readDataFlowGraph(): ByteArray? = null
+
+            // Only the file cache that linked the runtime stores the module.
+            override fun findRuntimeInlineModule(): String? =
+                    existingFileDirs.firstNotNullOfOrNull { findRuntimeInlineModule(it.resolve(PER_FILE_CACHE_BINARY_LEVEL_DIR_NAME)) }
         }
     }
 
@@ -351,5 +380,7 @@ class CachedLibraries(
         const val TRIVIAL_GETTERS_FILE_NAME = "trivial_getters"
         const val OBJC_ADAPTERS_FILE_NAME = "objc_adapters"
         const val PARTIAL_LINKAGE_ISSUES_FILE_NAME = "pl_issues"
+        const val DATA_FLOW_IR_FILE_NAME = "data_flow_ir"
+        const val RUNTIME_INLINE_MODULE_FILE_NAME = "runtime_inline.bc"
     }
 }
