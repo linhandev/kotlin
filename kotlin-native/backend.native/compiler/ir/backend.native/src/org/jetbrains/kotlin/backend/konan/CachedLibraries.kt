@@ -160,15 +160,6 @@ class CachedLibraries(
                 ObjCAdapterSerializer.deserializeTo(file.readBytes(), it)
             }
 
-            override fun readDataFlowGraph(): ByteArray? {
-                val directory = Path(path).absolute().parent.parent
-                // The file is absent when the cache build didn't serialize the DFG: a cinterop
-                // library's cache (by design, see TopLevelPhases.runCodegen), a non-optimized
-                // cache build, or a cache built by an older compiler.
-                return directory.resolve(PER_FILE_CACHE_IR_LEVEL_DIR_NAME).resolve(DATA_FLOW_IR_FILE_NAME)
-                        .takeIf { it.exists() }?.readBytes()
-            }
-
             override fun findRuntimeInlineModule(): String? = findRuntimeInlineModule(Path(path).absolute().parent)
         }
 
@@ -237,8 +228,6 @@ class CachedLibraries(
                     ObjCAdapterSerializer.deserializeTo(file.readBytes(), it)
                 }
             }
-
-            override fun readDataFlowGraph(): ByteArray? = null
 
             // Only the file cache that linked the runtime stores the module.
             override fun findRuntimeInlineModule(): String? =
@@ -380,7 +369,6 @@ class CachedLibraries(
         const val TRIVIAL_GETTERS_FILE_NAME = "trivial_getters"
         const val OBJC_ADAPTERS_FILE_NAME = "objc_adapters"
         const val PARTIAL_LINKAGE_ISSUES_FILE_NAME = "pl_issues"
-        const val DATA_FLOW_IR_FILE_NAME = "data_flow_ir"
         const val RUNTIME_INLINE_MODULE_FILE_NAME = "runtime_inline.bc"
     }
 }

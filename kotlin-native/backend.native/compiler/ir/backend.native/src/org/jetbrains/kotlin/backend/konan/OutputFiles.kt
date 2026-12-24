@@ -84,8 +84,6 @@ class OutputFiles(val outputName: String, target: KonanTarget, val produce: Comp
 
     val partialLinkageIssuesFile = tempCacheDirectory?.cacheIrPart()?.resolve(CachedLibraries.PARTIAL_LINKAGE_ISSUES_FILE_NAME)
 
-    val dataFlowGraphFile = tempCacheDirectory?.cacheIrPart()?.resolve(CachedLibraries.DATA_FLOW_IR_FILE_NAME)
-
     val runtimeInlineModuleFile = tempCacheDirectory?.cacheBinaryPart()?.resolve(CachedLibraries.RUNTIME_INLINE_MODULE_FILE_NAME)
 
     private fun String.fullOutputName() = prefixBaseNameIfNeeded(prefix).suffixIfNeeded(suffix)
