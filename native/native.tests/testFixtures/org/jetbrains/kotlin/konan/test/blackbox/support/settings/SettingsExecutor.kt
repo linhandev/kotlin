@@ -8,6 +8,7 @@ package org.jetbrains.kotlin.konan.test.blackbox.support.settings
 import org.jetbrains.kotlin.konan.target.AppleConfigurables
 import org.jetbrains.kotlin.konan.target.ConfigurablesWithEmulator
 import org.jetbrains.kotlin.konan.target.KonanTarget
+import org.jetbrains.kotlin.konan.target.OhosConfigurables
 import org.jetbrains.kotlin.konan.target.isMacabi
 import org.jetbrains.kotlin.konan.target.isSimulator
 import org.jetbrains.kotlin.konan.test.blackbox.support.ClassLevelProperty
@@ -48,6 +49,7 @@ val Settings.testProcessExecutor: Executor
                     }
                 }
                 configurables.target == hostTarget -> HostExecutor()
+                configurables is OhosConfigurables -> OhosExecutor()
                 configurables is ConfigurablesWithEmulator -> EmulatorExecutor(configurables)
                 configurables is AppleConfigurables && configurables.targetTriple.isSimulator -> XcodeSimulatorExecutor(configurables)
                 configurables is AppleConfigurables && RosettaExecutor.availableFor(configurables) -> RosettaExecutor(configurables)

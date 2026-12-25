@@ -9,6 +9,7 @@ import org.jetbrains.kotlin.cli.common.ExitCode
 import org.jetbrains.kotlin.konan.target.ClangArgs
 import org.jetbrains.kotlin.konan.target.Family
 import org.jetbrains.kotlin.konan.target.MingwConfigurables
+import org.jetbrains.kotlin.konan.target.OhosConfigurables
 import org.jetbrains.kotlin.konan.test.blackbox.AbstractNativeSimpleTest
 import org.jetbrains.kotlin.konan.test.blackbox.support.LoggedData
 import org.jetbrains.kotlin.konan.test.blackbox.support.compilation.CompilationToolCallResult
@@ -112,6 +113,9 @@ fun compileWithClang(
                 ClangMode.CXX -> clangArgsProvider.clangXXArgs + "-std=c++17"
             }
         )
+        if (configurables is OhosConfigurables) {
+            add("-resource-dir=${configurables.absoluteTargetSysRoot}")
+        }
         addAll(sourceFiles.map { it.absolutePath })
         addAll(includeDirectories.flatMap { listOf("-I", it.absolutePath) })
         if (debug) add("-g")

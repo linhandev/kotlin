@@ -369,3 +369,28 @@ will print and run the following command:
 ```
 
 The similar helper is available for LLVM tools, `$dist/bin/run_konan llvm $tool $arguments`.
+
+## Running Native tests on an OHOS device
+
+Tests for the `ohos_arm64` target run on a connected device over HDC. The executor
+uses `hdc` from `PATH` or a standard DevEco SDK location; set
+`KOTLIN_NATIVE_HDC=/path/to/hdc` to override it. If
+`KOTLIN_NATIVE_HDC_DEVICE=<device-id>` is unset, the first device reported as
+`Connected` by `hdc list targets -v` is selected.
+
+```sh
+./gradlew :native:native.tests:test --tests "<test-class-or-method>" \
+  -Pkn.target=ohos_arm64 \
+  -Pkn.optimizationMode=DEBUG \
+  -Pkn.cacheMode=NO
+```
+
+Use `:native:native.tests:<task>` for the other test groups. Tests execute binaries
+from a unique directory under `/data/local/tmp/kotlin-native-tests` and remove
+that directory after each run.
+
+Executor unit tests and the opt-in real-device contract test run with:
+
+```sh
+./gradlew :native:executors:test
+```

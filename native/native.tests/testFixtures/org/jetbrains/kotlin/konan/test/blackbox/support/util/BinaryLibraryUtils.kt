@@ -6,6 +6,7 @@
 package org.jetbrains.kotlin.konan.test.blackbox.support.util
 
 import org.jetbrains.kotlin.konan.target.Family
+import org.jetbrains.kotlin.konan.target.OhosConfigurables
 import org.jetbrains.kotlin.konan.test.blackbox.support.compilation.TestCompilationArtifact
 import org.jetbrains.kotlin.konan.test.blackbox.support.settings.BinaryLibraryKind
 import org.jetbrains.kotlin.konan.test.blackbox.support.settings.KotlinNativeTargets
@@ -26,7 +27,7 @@ fun Settings.getKindSpecificClangFlags(binaryLibrary: TestCompilationArtifact.Bi
                 } else {
                     true
                 }
-            }.flatMap { listOf("-Xlinker", it) }
+            }.flatMap { if (configurables is OhosConfigurables) listOf(it) else listOf("-Xlinker", it) }
         }
         BinaryLibraryKind.DYNAMIC -> {
             if (get<KotlinNativeTargets>().testTarget.family != Family.MINGW) {
