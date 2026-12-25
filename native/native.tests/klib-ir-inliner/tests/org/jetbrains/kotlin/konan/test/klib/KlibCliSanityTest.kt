@@ -371,7 +371,8 @@ class KlibCliSanityTest : AbstractNativeSimpleTest() {
     @Test
     fun `Compiler rejects libraries from the distribution and C-interop libraries as exported libs`() {
         // Frameworks can be built only on Apple.
-        assumeTrue(testRunSettings.get<KotlinNativeTargets>().hostTarget.family.isAppleFamily)
+        val targets = testRunSettings.get<KotlinNativeTargets>()
+        assumeTrue(targets.hostTarget.family.isAppleFamily && targets.testTarget.family.isAppleFamily)
         doTestCompilerRejectsLibrariesFromDistributionAndCInteropLibraries(testedCliParameter = K2NativeCompilerArguments::exportedLibraries) { cliArgs ->
             val frameworkDir = buildDir.resolve("frameworkDir").also { it.deleteRecursively() }
             val compilation = ObjCFrameworkCompilation(
@@ -490,12 +491,6 @@ class KlibCliSanityTest : AbstractNativeSimpleTest() {
         assertTrue(libraries.any { it.isNativeStdlib })
 
         for (library in libraries) {
-            if (library.isNativeStdlib) {
-                // TODO: please remove this exception for stdlib after advancing the bootstrap compiler!
-                assertNull(library.signatureIndex)
-                continue
-            }
-
             val signatureIndex = library.signatureIndex ?: fail("No signature index in library: ${library.canonicalPath}")
 
             if (signatureIndex.exportedTopLevelSignatures.isEmpty()) {
