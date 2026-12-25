@@ -246,7 +246,7 @@ NO_EXTERNAL_CALLS_CHECK uintptr_t currentThreadId() {
         RuntimeCheck(*(reinterpret_cast<int32_t*>(&tid) + 1) == 0, "Thread id does not fit in a pointer");
     }
     return tid;
-#elif KONAN_ANDROID
+#elif KONAN_ANDROID || KONAN_OHOS
     return gettid();
 #elif KONAN_LINUX
     return gettid();
