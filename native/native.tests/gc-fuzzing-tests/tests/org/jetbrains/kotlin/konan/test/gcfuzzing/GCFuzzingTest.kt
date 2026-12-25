@@ -6,7 +6,9 @@
 package org.jetbrains.kotlin.konan.test.gcfuzzing
 
 import org.jetbrains.kotlin.konan.test.blackbox.AbstractNativeSimpleTest
+import org.jetbrains.kotlin.konan.test.blackbox.support.settings.KotlinNativeTargets
 import org.jetbrains.kotlin.konan.test.gcfuzzing.fuzzer.*
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.TestFactory
 import java.util.stream.Stream
@@ -19,6 +21,10 @@ class GCFuzzingTest : AbstractNativeSimpleTest() {
 
     @TestFactory
     fun simple(): Stream<DynamicTest> {
+        assumeTrue(
+            testRunSettings.get<KotlinNativeTargets>().testTarget.family.isAppleFamily,
+            "GC fuzzing requires Objective-C framework support on the test target"
+        )
         val executeSingleId = System.getProperty("gcfuzzing.single.id")
         if (executeSingleId != null) {
             val id = ProgramId.fromString(executeSingleId) ?: fail("Invalid program ID \"$executeSingleId\"")

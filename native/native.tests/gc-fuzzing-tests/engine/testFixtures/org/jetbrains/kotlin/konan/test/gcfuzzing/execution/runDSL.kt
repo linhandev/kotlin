@@ -40,7 +40,10 @@ fun AbstractNativeSimpleTest.runDSL(
 ) {
     val baseDir = resolveTestBuildDir(testName)
     val dslGeneratedDir = resolveDslDir(testName)
-    Assumptions.assumeTrue(testRunSettings.get<KotlinNativeTargets>().hostTarget.family.isAppleFamily)
+    Assumptions.assumeTrue(
+        testRunSettings.get<KotlinNativeTargets>().testTarget.family.isAppleFamily,
+        "GC fuzzing requires Objective-C framework support on the test target"
+    )
     val cinterop = cinteropToLibrary(
         dslGeneratedDir.resolve(dslOutput.cinterop.defFilename),
         baseDir,
