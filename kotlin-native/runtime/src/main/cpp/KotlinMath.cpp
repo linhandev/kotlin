@@ -178,7 +178,13 @@ KFloat Kotlin_math_sinf(KFloat x) { return sinf(x); }
 KFloat Kotlin_math_cosf(KFloat x) { return cosf(x); }
 KFloat Kotlin_math_tanf(KFloat x) { return tanf(x); }
 KFloat Kotlin_math_asinf(KFloat x) { return asinf(x); }
-KFloat Kotlin_math_acosf(KFloat x) { return acosf(x); }
+KFloat Kotlin_math_acosf(KFloat x) {
+#ifdef KONAN_OHOS
+    return (KFloat)acos((KDouble)x);
+#else
+    return acosf(x);
+#endif
+}
 KFloat Kotlin_math_atanf(KFloat x) { return atanf(x); }
 KFloat Kotlin_math_atan2f(KFloat y, KFloat x) { return atan2f(y, x); }
 
