@@ -3,6 +3,7 @@
 // The test checks, that in an optimized build TLS access is optimized, no promises for other builds
 // DISABLE_NATIVE: optimizationMode=NO
 // DISABLE_NATIVE: optimizationMode=DEBUG
+// FREE_COMPILER_ARGS: -Xbinary=runtimeAssertionsMode=ignore
 // IGNORE_NATIVE: optimizationMode=OPT && cacheMode=STATIC_ONLY_DIST
 // IGNORE_NATIVE: optimizationMode=OPT && cacheMode=STATIC_EVERYWHERE
 
