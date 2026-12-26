@@ -83,10 +83,15 @@ abstract class AbstractDiagnosticsNativeTestBase(
     }
 
     private fun mutePlatformTestIfNecessary(filePath: String) {
-        if (HostManager.hostIsMac) return
+        if (HostManager.hostIsMac) {
+            val testTarget = System.getProperty("kotlin.internal.native.test.target")
+                ?.let { HostManager().targetByName(it) } ?: HostManager.host
+            val isPosixTest = filePath.replace(File.separatorChar, '/').contains("specialBackendChecks/posix/")
+            if (testTarget.family.isAppleFamily || isPosixTest) return
+        }
 
         if (InTextDirectivesUtils.isDirectiveDefined(File(filePath).readText(), WITH_PLATFORM_LIBS.name))
-            Assumptions.abort<Nothing>("Diagnostic tests using platform libs are not supported at non-Mac hosts. Test source: $filePath")
+            Assumptions.abort<Nothing>("Diagnostic tests using platform libs are not supported on this host/target. Test source: $filePath")
     }
 }
 
